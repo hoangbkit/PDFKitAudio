@@ -1,7 +1,7 @@
 import Foundation
 
 /// How the selected text for a PDF page was obtained.
-public enum PdfExtractionSource: String, Hashable, Sendable {
+public enum PdfExtractionSource: String, Hashable, Codable, Sendable {
     /// Selectable text extracted directly by PDFKit.
     case native
     /// Text recognized from a rendered page image by Vision OCR.
@@ -54,4 +54,10 @@ public struct PdfPageContent: Identifiable, Hashable, Sendable {
 
     public var isOCRSourced: Bool { extractionSource == .ocr }
     public var isEmpty: Bool { extractionSource == .empty || text.isEmpty }
+
+    /// Conservative pass-1 projection with exact cleaned-page attribution.
+    /// It preserves physical wraps and does not claim to detect paragraphs.
+    public var elements: [PdfSemanticElement] {
+        PdfSemanticContentBuilder.elements(from: [self])
+    }
 }

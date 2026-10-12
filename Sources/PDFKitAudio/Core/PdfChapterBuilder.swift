@@ -279,7 +279,8 @@ enum PdfChapterBuilder {
                 plainText: allText,
                 htmlPreview: html,
                 confidence: averageConfidence(of: pages),
-                isOCRSourced: pages.contains { $0.isOCRSourced }
+                isOCRSourced: pages.contains { $0.isOCRSourced },
+                elements: PdfSemanticContentBuilder.elements(from: pages)
             )]
         }
 
@@ -305,7 +306,8 @@ enum PdfChapterBuilder {
             plainText: text,
             htmlPreview: PdfTextCleaner.htmlWrap(text, title: title),
             confidence: averageConfidence(of: sourcePages),
-            isOCRSourced: sourcePages.contains { $0.isOCRSourced }
+            isOCRSourced: sourcePages.contains { $0.isOCRSourced },
+            elements: PdfSemanticContentBuilder.elements(from: sourcePages)
         )
     }
 

@@ -216,6 +216,38 @@ Parsed output models are immutable and Sendable. Generated page, TOC, chapter, a
 
 `PdfChapter.htmlPreview` remains an escaped, immutable convenience representation derived during chapter construction. Canonical selected text and page provenance remain the source of truth.
 
+### Typed semantic output (issue #9, pass 1)
+
+Swift apps can access `page.elements`, `chapter.elements`,
+`chapter.semanticContent`, and `book.semanticDocument` directly. The new value
+models are immutable, `Codable` and `Sendable`, and support typed content,
+continuation/new-paragraph/unresolved boundary decisions, and UTF-16 source spans.
+
+**Pass 1 introduces the API and conservative provenance projection. It does not
+yet fix paragraph detection.** Parser-produced elements currently contain one
+`preservedContent` value per retained nonempty source page, with unresolved
+boundaries. Physical wraps and existing text are preserved; no headings or
+paragraphs are guessed from page boundaries. Manually created legacy chapters
+preserve their text without fabricated page-level attribution.
+
+```swift
+let document = book.semanticDocument
+for chapter in document.chapters {
+    for element in chapter.elements {
+        print(element.kind, element.text, element.sourcePageIndexes)
+    }
+}
+
+let saved = try JSONEncoder().encode(document)
+let restored = try JSONDecoder().decode(PdfSemanticDocument.self, from: saved)
+```
+
+Existing selected page text, `plainText`, `htmlPreview`, `allPlainText(separator:)`,
+chapter identities/navigation, and TTS helpers retain their current behavior.
+Paragraph reconstruction, text/Markdown/HTML conversion options and the rich
+demo are subsequent passes. See [the semantic API contract](docs/SEMANTIC_OUTPUT.md)
+for the models, range semantics, persistence and pass boundaries.
+
 ## Chapters and navigation
 
 PDF outline entries are retained as navigation metadata independently from audiobook chapter boundaries. Nested and repeated outline destinations are normalized into monotonic, non-overlapping spoken chapter ranges, and meaningful content before the first chapter is preserved as front matter.
