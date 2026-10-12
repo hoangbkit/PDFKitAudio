@@ -216,7 +216,7 @@ Parsed output models are immutable and Sendable. Generated page, TOC, chapter, a
 
 `PdfChapter.htmlPreview` remains an escaped, immutable convenience representation derived during chapter construction. Canonical selected text and page provenance remain the source of truth.
 
-### Typed semantic output (issue #9, passes 1–4)
+### Typed semantic output (issue #9, passes 1–5)
 
 Swift apps can access `page.elements`, `chapter.elements`,
 `chapter.semanticContent`, and `book.semanticDocument` directly. The new value
@@ -277,7 +277,7 @@ no generated title; `htmlPreview` uses complete styled HTML with duplicate title
 suppressed. Manual chapter initializers retain their supplied strings. Canonical
 page text, `allPlainText(separator:)`, chapter IDs/navigation and legacy TTS algorithms
 retain their contracts. Existing chapter-based consumers receive the corrected text.
-The rich demo and final review remain subsequent passes.
+Pass 5 adds the rich shared demo. Final correctness/resource review remains pass 6.
 Compare `page.elements` separately when assessing
 semantic differences: page equality/hash retain the canonical text/provenance
 contract. See [the semantic API contract](docs/SEMANTIC_OUTPUT.md) for mapping,
@@ -368,7 +368,15 @@ Or build and launch it:
 make example-run
 ```
 
-The demo bundles `Demo/sample.pdf` for quick parser checks on both platforms and also supports user-selected PDFs.
+The demo bundles `Demo/sample.pdf` and supports user-selected PDFs, rich semantic
+rendering, ordered element/source inspection, and exact configurable
+text/Markdown/HTML previews with copy/export. Source PDF, selected page text and
+raw native text are separate views. Samples also include small original PDFs for
+wraps, paragraphs, inline emphasis, page/column transitions, uncertain structures
+and an optional 27-page synthetic-section boundary. A clearly labeled manual
+typed-content gallery demonstrates every exposed element kind without claiming
+parser detection. See [Demo/README.md](Demo/README.md) for the inspection workflow
+and platform validation steps.
 
 The macOS demo uses bundle identifier `com.hoangbkit.pdfkit.demo`; the iOS demo uses `com.hoangbkit.pdfkit.demo.ios`. Both import the package through a local Swift package dependency (`..`), so the demo always exercises the checkout being edited.
 

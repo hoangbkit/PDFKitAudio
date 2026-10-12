@@ -1,11 +1,12 @@
-# Semantic output — passes 1–4
+# Semantic output — passes 1–5
 
 Issue [#9](https://github.com/hoangbkit/PDFKitAudio/issues/9) adds document structure
 for Swift apps that display extracted content and handle their own TTS chunking.
 Pass 1 establishes models and compatible accessors. Pass 2 reconstructs supported
 same-page prose. Pass 3 adds supported page/column joins and synthetic-section
 ownership. Pass 4 adds shared configurable conversion and adopts it for parser
-chapter text/previews. Speech segmentation remains app-owned; the rich demo is next.
+chapter text/previews. Pass 5 adds the shared rich demo with source inspection and
+configurable exports. Speech segmentation remains app-owned.
 
 ## Swift API
 
@@ -305,7 +306,7 @@ objects. Retain the source PDF/page text separately when source lookups are need
 2. **Implemented:** same-page paragraph recovery, local typography and inline-emphasis safeguards.
 3. **Implemented:** supported cross-page/column continuity, cleanup-aware mapping and synthetic sections.
 4. **Implemented:** shared text/Markdown/HTML conversion, filters/title options and parser chapter integration.
-5. Rich shared macOS/iOS demo with source inspection and conversion previews.
+5. **Implemented:** rich shared macOS/iOS demo with source inspection and conversion previews.
 6. End-to-end correctness, compatibility and resource review.
 
 The app continues to choose all TTS chunks independently.
