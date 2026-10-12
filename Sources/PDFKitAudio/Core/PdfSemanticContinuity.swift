@@ -8,6 +8,7 @@ struct PdfSemanticProseEdge: Sendable {
     let paragraphIndent: Bool
     let unexplainedIndent: Bool
     let fullLine: Bool
+    let nearFullLine: Bool
     let ordinaryHeight: Bool
     let fontSize: Double?
     let rightToLeft: Bool
@@ -28,7 +29,7 @@ struct PdfSemanticPageResult {
 
 enum PdfSemanticContinuity {
     static func boundary(previous: PdfSemanticProseEdge?, next: PdfSemanticProseEdge?,
-                         previousText: String, reasons: [PdfBoundaryReason]) -> PdfSemanticBoundary {
+                         previousText: String, nextText: String, reasons: [PdfBoundaryReason]) -> PdfSemanticBoundary {
         guard let previous, let next,
               previous.hasReliableProfile, next.hasReliableProfile,
               previous.ordinaryHeight, next.ordinaryHeight,
@@ -55,12 +56,31 @@ enum PdfSemanticContinuity {
             if !hyphen, endsSentence(previousText) {
                 return .init(decision: .newParagraph, reasons: reasons + [.lineExtent])
             }
+            if previous.nearFullLine, supportsTextualContinuation(previousText, nextText) {
+                return .init(decision: .continues,
+                    reasons: reasons + [.lineExtent, .physicalLineWrap, .textualContinuation])
+            }
             return .init(decision: .unresolved, reasons: reasons + [.lineExtent, .insufficientEvidence])
         }
         // Fullness, independent local profiles and a margin return establish a
         // wrap. A period/uppercase start neither prevents nor establishes it.
         return .init(decision: .continues, reasons: reasons + [.lineExtent, .physicalLineWrap]
             + (hyphen ? [.textualContinuation] : []))
+    }
+
+    /// These cues strengthen otherwise compatible layout; they never authorize
+    /// a join across a structural barrier, explicit blank, indent or bad order.
+    static func supportsTextualContinuation(_ previous: String, _ next: String) -> Bool {
+        let left = previous.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let last = left.last, last.isLetter || last.isNumber else { return false }
+        let opening = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'‘“«([{「『"))
+        return next.trimmingCharacters(in: opening).first?.isLowercase == true
+    }
+
+    static func endsCleanSentence(_ text: String) -> Bool {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "\"'’”»)]}"))
+        return endsSentence(value) && !value.hasSuffix("..") && !value.hasSuffix("…")
     }
 
     static func endsSentence(_ text: String) -> Bool {

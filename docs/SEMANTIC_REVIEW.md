@@ -5,7 +5,8 @@ are recorded in [PR #10](https://github.com/hoangbkit/PDFKitAudio/pull/10). Revi
 fixes, regression/evaluation cases and measurement harnesses are implemented.
 **The prior CI fixes passed Fast CI and the Full CI matrix at `38f4a16`.
 The wide-heading follow-up ran at `b5dc567`: its only failure was an incorrect
-OCR canonical-spacing expectation, now corrected and awaiting a rerun. Hosted demo tests, UI/device checks, corpus accuracy and opt-in
+OCR canonical-spacing expectation, corrected and passed at `a7b10a6`.
+The latest textual fallback awaits Apple execution. Hosted demo tests, UI/device checks, corpus accuracy and opt-in
 resource measurements remain pending.** This review does not close #9 or establish
 release readiness.
 
@@ -131,6 +132,30 @@ also passed at `b5dc567`, including iOS archive and universal macOS demo build.
 The corrected test has not run on Apple CI. The original user PDF remains
 unverified, and hosted demo/device/resource checks remain pending. No workflow
 was dispatched or rerun by the assistant.
+
+### Textual fallback and flowing-paragraph follow-up
+
+[Fast CI](https://github.com/hoangbkit/PDFKitAudio/actions/runs/38244392135) passed
+at `a7b10a6113ed697bd68100c12512a144eaf439c5`, including the corrected canonical
+spacing assertion. This is the baseline for the new textual fallback.
+
+The update adds lowercase/non-terminal-text cues for small body-spacing anomalies
+and near-full page/validated-column edges while retaining existing structural,
+blank-line, indentation, order, font and position gates. A clean-ended, short-final-
+line body run isolated below larger type can be promoted despite an uncertain
+preceding classification. Sparse/geometry-free content, initials, abbreviations,
+ellipses, lists and code do not gain paragraph status merely by ending with a dot.
+
+Six new regression methods cover recovery versus abbreviations/ellipsis, dot-only
+negative cases, normalized text/Markdown/HTML, forbidden merges, a public injected
+OCR import with exact canonical text/spans, and near-full page transitions with
+lowercase versus uppercase starts. Existing broad corpus/quality checks remain.
+Supported physical wraps collapse within parser-produced paragraph text; intentional
+structure and caller-authored semantic text keep their existing contracts.
+
+Local Swift syntax/whitespace and independent export-contract checks pass. The new
+fallback has not run on Apple CI or against the user's actual PDF. No workflows
+were dispatched or rerun by the assistant.
 
 ### Independent rendering contracts
 

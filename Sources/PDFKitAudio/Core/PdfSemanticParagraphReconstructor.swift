@@ -110,6 +110,24 @@ enum PdfSemanticParagraphReconstructor {
         }
         groups.append(current)
 
+        func canRecoverCleanParagraph(_ group: Group) -> Bool {
+            guard group.preserved, !group.heading, group.indexes.count >= 3,
+                  group.indexes.allSatisfy(body), let first = group.indexes.first,
+                  let last = group.indexes.last, first > 0, last == lines.count - 1,
+                  !body(first - 1), lines[first - 1].lane == lines[first].lane,
+                  let profile = profiles[lines[first].lane], profile.step != nil,
+                  let start = lines[first].rect, let end = lines[last].rect,
+                  let previous = lines[first - 1].rect,
+                  let titleSize = lines[first - 1].fontSize, let bodySize = profile.fontSize,
+                  titleSize.isFinite, bodySize.isFinite, bodySize > 0, titleSize >= bodySize * 1.28,
+                  start.minY - previous.maxY >= profile.height * 1.5,
+                  coherent(previous, start), end.width < profile.width * 0.80,
+                  PdfSemanticContinuity.endsCleanSentence(texts[last]) else { return false }
+            let leading = profile.direction == .rightToLeft ? -start.maxX : start.minX
+            return abs(leading - profile.margin) <= max(0.001, profile.height * 0.20)
+                && group.indexes.allSatisfy { lines[$0].lane == lines[first].lane }
+        }
+
         do {
             let elements = try groups.map { group in
                 // An uncertain outer boundary withdraws the complete-paragraph
@@ -167,7 +185,8 @@ enum PdfSemanticParagraphReconstructor {
                 }
                 let content: PdfSemanticContent = group.heading
                     ? .heading(level: 1, text: value)
-                    : group.preserved ? .preservedContent(text: value) : .paragraph(text: value)
+                    : group.preserved && !canRecoverCleanParagraph(group)
+                        ? .preservedContent(text: value) : .paragraph(text: value)
                 return try PdfSemanticElement(content: content, sourceSpans: spans,
                     leadingBoundary: group.boundary, continuations: continuations)
             }
@@ -300,6 +319,7 @@ enum PdfSemanticParagraphReconstructor {
         return .init(elementID: elementID, hasReliableProfile: allowContinuity && profile.supportsProse && profile.sampleCount >= 3 && profile.step != nil,
             atMargin: atMargin, paragraphIndent: indent, unexplainedIndent: !atMargin && !indent,
             fullLine: rect.width >= profile.width * 0.88,
+            nearFullLine: rect.width >= profile.width * 0.75,
             ordinaryHeight: rect.height >= profile.height * 0.8 && rect.height <= profile.height * 1.25,
             fontSize: profile.fontSize.map { Double($0) }, rightToLeft: profile.direction == .rightToLeft,
             y: Double(first ? rect.minY : rect.maxY), explicitBreak: first && lines[index].explicitBreakBefore,
@@ -324,7 +344,7 @@ enum PdfSemanticParagraphReconstructor {
         return PdfSemanticContinuity.boundary(
             previous: edge(index: previous, elementID: "", lines: lines, profile: a, first: false),
             next: edge(index: current, elementID: "", lines: lines, profile: b, first: true),
-            previousText: texts[previous], reasons: reasons)
+            previousText: texts[previous], nextText: texts[current], reasons: reasons)
     }
 
     private static func boundary(previous: Int, current: Int, lines: [PdfSemanticPageEvidence.Line],
@@ -369,10 +389,25 @@ enum PdfSemanticParagraphReconstructor {
             // Source blank lines conflicting with normal spacing remain uncertain.
             return .init(decision: .unresolved, reasons: [.explicitParagraph, .insufficientEvidence])
         }
+        if step > typical * 1.18, !hyphen, step <= typical * 1.45,
+           a.width >= profile.width * 0.88,
+           a.height >= profile.height * 0.8, a.height <= profile.height * 1.25,
+           b.height >= profile.height * 0.8, b.height <= profile.height * 1.25,
+           abs(previousEdge - profile.margin) <= max(0.001, profile.height * 0.20),
+           abs(currentEdge - profile.margin) <= max(0.001, profile.height * 0.20),
+           compatibleFonts(lines[previous].fontSize, lines[current].fontSize),
+           PdfSemanticContinuity.supportsTextualContinuation(texts[previous], texts[current]) {
+            return .init(decision: .continues, reasons: reasons + [.spacing, .textualContinuation])
+        }
         guard step <= typical * 1.18 || hyphen else {
             return .init(decision: .unresolved, reasons: [.spacing, .insufficientEvidence])
         }
         return .init(decision: .continues, reasons: reasons)
+    }
+
+    private static func compatibleFonts(_ a: CGFloat?, _ b: CGFloat?) -> Bool {
+        guard let a, let b else { return true }
+        return min(a, b) > 0 && max(a, b) / min(a, b) <= 1.15
     }
 
     private static func text(for lines: [PdfSemanticPageEvidence.Line], in value: String) -> [String]? {

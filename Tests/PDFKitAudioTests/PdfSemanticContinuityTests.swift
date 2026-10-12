@@ -58,6 +58,23 @@ final class PdfSemanticContinuityTests: XCTestCase {
         }
     }
 
+    func testLowercaseContinuationSupportsNearFullPageEdgeButNotShortOrUppercaseEdges() throws {
+        for supported in [true, false] {
+            let right = [supported ? "to work correctly while preserving sentence continuity."
+                : "To work correctly while preserving sentence continuity."] + Array(incoming.dropFirst())
+            let pages = try [page(0, outgoing, y: 0.74, lastWidth: 0.60), page(1, right)]
+            let elements = PdfSemanticContentBuilder.elements(from: pages)
+            XCTAssertEqual(elements.map(\.kind), supported ? [.paragraph] : [.preservedContent, .preservedContent])
+            if supported {
+                XCTAssertEqual(elements[0].text, (outgoing + right).joined(separator: " "))
+                XCTAssertEqual(elements[0].sourcePageIndexes, [0, 1])
+                XCTAssertTrue(try XCTUnwrap(elements[0].continuations.first).reasons.contains(.textualContinuation))
+                XCTAssertFalse(elements[0].text.contains("\n"))
+            }
+            try assertAttribution(elements, pages: pages)
+        }
+    }
+
     func testLearnedPageStartIndentIsAParagraphBoundaryAndHyphenConflictAbstains() throws {
         let text = incoming + incoming
         let next = try page(1, text, indentIndexes: [0, 3])

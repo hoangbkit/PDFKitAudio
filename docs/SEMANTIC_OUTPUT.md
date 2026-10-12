@@ -111,6 +111,35 @@ Books manually initialized with chapter text preserve their own chapter content;
 the new API does not rebuild it from potentially inconsistent manually supplied
 page values.
 
+## Textual fallback and paragraph line breaks
+
+Parser-produced paragraph text collapses supported physical wraps using script-aware
+spaces and evidenced hyphen joins. Real paragraphs remain separate elements; code,
+poetry, lists and unsupported structures retain intentional source breaks. Canonical
+page text and manually authored semantic strings keep their existing contracts.
+Converters do not guess new structure or rewrite caller-supplied paragraph text.
+
+Text cues can strengthen an otherwise compatible layout:
+
+- A full-width, margin-aligned body line ending in a letter/number followed by a
+  lowercase continuation can resolve a modest spacing outlier (up to 1.45 times
+  the independent body baseline). Heights/fonts must agree; explicit blank lines,
+  learned indentation, strong gaps, structural barriers and bad order still block it.
+- At supported page/validated-column transitions, the same cue can accept an
+  outgoing line at least 75% of local body width, while retaining all profile,
+  direction, font, margin and page-position/order gates. Very short edges abstain.
+- An uncertain all-prose run can become a paragraph when it has at least three
+  supported body lines, a clean sentence ending and a short final line, plus an
+  isolated start below clearly larger preceding type. This fallback requires native
+  font evidence and reaches the end of the page. The preceding content and leading
+  relationship can remain uncertain. Abbreviations/initials and ellipses do not
+  supply a clean-ending cue. A dot alone never promotes geometry-free/sparse content.
+
+Uppercase proper-name continuations still work when the primary layout evidence
+supports them. Lowercase is an extra fallback cue, not a general requirement.
+Provenance is rebased through the same normalization path; inserted separators
+remain unmapped and merged page/column transitions retain continuation metadata.
+
 ## Page and column continuity
 
 Page-local elements remain source-local fragments. Consume chapter/document

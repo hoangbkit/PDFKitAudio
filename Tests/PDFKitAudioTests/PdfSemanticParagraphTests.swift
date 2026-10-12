@@ -220,6 +220,94 @@ final class PdfSemanticParagraphTests: XCTestCase {
         }
     }
 
+    func testCleanSentenceEndCanRecoverIsolatedBodyAfterUnclassifiedLargeType() throws {
+        for ending in ["The paragraph finishes clearly.", "The reader meets Dr.", "The thought trails off..."] {
+            let title = PdfSemanticLineCandidate(text: "An unclassified opening title",
+                rect: CGRect(x: 0.12, y: 0.02, width: 0.75, height: 0.02), fontSize: 20, role: .unknown)
+            let text = [prose[0], prose[1], ending]
+            var body = candidates(text)
+            body[2] = candidate(ending, index: 2, width: 0.30)
+            let result = try reconstruct([title] + body)
+            XCTAssertEqual(result.elements.map(\.kind), ending == "The paragraph finishes clearly."
+                ? [.preservedContent, .paragraph] : [.preservedContent, .preservedContent])
+            XCTAssertEqual(result.elements[1].leadingBoundary?.decision, .unresolved)
+            XCTAssertEqual(result.elements[1].text, text.joined(separator: " "))
+            XCTAssertFalse(result.elements[1].text.contains("\n"))
+            try assertExactMapping(result)
+        }
+    }
+
+    func testDotAloneDoesNotPromoteGeometryFreeCodeListsOrSparseText() throws {
+        for text in [["The first line has ordinary words.", "The second line has ordinary words."],
+                     ["// a source comment.", "// another source comment.", "// a final comment."],
+                     ["• The first item.", "• The second item.", "• The final item."]] {
+            let result = try reconstruct(candidates(text))
+            XCTAssertTrue(result.elements.allSatisfy { $0.kind == .preservedContent })
+        }
+        let noGeometry = try reconstruct(prose.map { PdfSemanticLineCandidate(text: $0) })
+        XCTAssertEqual(noGeometry.elements.map(\.kind), [.preservedContent])
+        XCTAssertEqual(noGeometry.elements[0].text, noGeometry.page.text)
+    }
+
+    func testLowercaseContinuationResolvesModestSpacingOutlierAndCollapsesWraps() throws {
+        var text = prose
+        text[2] = "This description should continue with more"
+        text[3] = "details in the following physical source line."
+        let result = try reconstruct(candidates(text, extraGap: 0.007))
+        XCTAssertEqual(result.elements.map(\.kind), [.paragraph])
+        XCTAssertEqual(result.elements[0].text, text.joined(separator: " "))
+        XCTAssertFalse(result.elements[0].text.contains("\n"))
+        XCTAssertTrue(result.page.text.contains("\n"))
+        let chapter = PdfSemanticChapter(id: "prose", title: "Prose", order: 0, elements: result.elements)
+        XCTAssertEqual(chapter.toPlainText(), text.joined(separator: " "))
+        XCTAssertEqual(chapter.toMarkdown(), text.joined(separator: " "))
+        XCTAssertTrue(chapter.toHTML().contains(text.joined(separator: " ")))
+        try assertExactMapping(result)
+    }
+
+    func testTextualContinuationCannotOverrideCapitalizationPunctuationBlanksOrLargeGaps() throws {
+        for blocked in ["uppercase", "punctuation", "blank", "largeGap", "style", "shortLine"] {
+            var text = prose
+            text[2] = "This description should continue with more" + (blocked == "punctuation" ? "," : "")
+            text[3] = blocked == "uppercase" ? "Details continue in the following physical source line."
+                : "details continue in the following physical source line."
+            var lines = candidates(text, extraGap: blocked == "largeGap" ? 0.04 : 0.007)
+            if blocked == "blank" { lines[3].explicitBreakBefore = true }
+            if blocked == "style" {
+                let line = lines[3]
+                lines[3] = .init(text: line.text, rect: line.rect, fontSize: 15, role: .body, blockID: 0)
+            }
+            if blocked == "shortLine" { lines[2] = candidate(text[2], index: 2, width: 0.30) }
+            let result = try reconstruct(lines)
+            XCTAssertFalse(result.elements.contains { $0.text.contains(text[2] + " " + text[3]) }, blocked)
+            try assertExactMapping(result)
+        }
+        XCTAssertTrue(PdfSemanticContinuity.supportsTextualContinuation("the reader needs more", "“details follow here”"))
+        XCTAssertFalse(PdfSemanticContinuity.supportsTextualContinuation("the reader needs more.", "details follow here"))
+    }
+
+    func testPublicOCRTextualFallbackProducesFlowingParagraphWithValidSpans() throws {
+        var text = prose
+        text[2] = "This description should continue with more"
+        text[3] = "details in the following physical source line."
+        let source = text.joined(separator: "\n")
+        let observations = text.enumerated().map { index, value in
+            PdfOCREngine.OCRObservation(text: value,
+                rect: CGRect(x: 0.12, y: 0.1 + CGFloat(index) * 0.025 + (index >= 3 ? 0.007 : 0),
+                             width: 0.75, height: 0.02), confidence: 1, sourceOrder: index)
+        }
+        let parser = PdfParser(ocrConfiguration: .init(mode: .always), cleanupConfiguration: .minimal,
+            extractCoverImage: false, ocrRecognizer: { _, _ in
+                .init(text: source, confidence: 1, observations: observations)
+            })
+        let book = try parser.parse(data: TestPDFBuilder.digitalPDF(pages: [""]))
+        let page = try XCTUnwrap(book.pages.first)
+        XCTAssertEqual(page.elements.map(\.kind), [.paragraph])
+        XCTAssertEqual(book.toPlainText(), text.joined(separator: " "))
+        XCTAssertEqual(book.allPlainText(), source)
+        try assertExactMapping((page, page.elements))
+    }
+
     func testUnsupportedCodePoetryListsAndFormulasKeepSourceLineStructure() throws {
         let examples = [
             ["let value = {", "    return 42", "}"],

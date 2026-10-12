@@ -67,7 +67,8 @@ enum PdfSemanticContentBuilder {
               a.y >= 0.65, b.y <= 0.35 else {
             return .init(decision: .unresolved, reasons: reasons + [.insufficientEvidence])
         }
-        return PdfSemanticContinuity.boundary(previous: a, next: b, previousText: left.text, reasons: reasons)
+        return PdfSemanticContinuity.boundary(previous: a, next: b, previousText: left.text,
+            nextText: right.text, reasons: reasons)
     }
 
     private static func preserving(_ element: PdfSemanticElement) -> PdfSemanticElement {
