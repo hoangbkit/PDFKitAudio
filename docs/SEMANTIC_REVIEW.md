@@ -3,9 +3,10 @@
 Implementation and static review for issue [#9](https://github.com/hoangbkit/PDFKitAudio/issues/9)
 are recorded in [PR #10](https://github.com/hoangbkit/PDFKitAudio/pull/10). Review
 fixes, regression/evaluation cases and measurement harnesses are implemented.
-**Apple compilation, regression execution, UI/device checks, corpus accuracy and
-runtime/memory measurements remain pending.** This review does not close #9 or
-establish release readiness.
+**Apple builds now compile; the first package run exposed failures and the fixes
+await a rerun. Hosted demo tests, UI/device checks, corpus accuracy and opt-in
+resource measurements remain pending.** This review does not close #9 or establish
+release readiness.
 
 ## Findings fixed
 
@@ -17,7 +18,7 @@ establish release readiness.
 | HTML discards one line ending immediately after a `pre` start tag. | Preformatted payloads beginning with LF/CR/CRLF receive the optional authoring newline, so their first intentional break survives HTML parsing. Code's existing inner `code` wrapper needs no additional prefix. |
 | A queued PDF scroll notification could undo a newer explicit page selection. | The demo checks the expected binding and navigation generation before publishing a scroll. Programmatic navigation is suppressed at notification delivery. |
 | A source preview could outlive the model's import access lease during document replacement. | Each PDF preview coordinator owns its own immutable access lease until replacement/teardown; cancelled parsers retain their independent lease. |
-| Paragraph construction repeatedly counted a growing Unicode output string. | A running UTF-16 offset accounts for pieces and inserted separators. Element validation measures text length once while retaining Foundation endpoint validation for every range/join. |
+| Paragraph construction repeatedly counted a growing Unicode output string. | A running UTF-16 offset accounts for pieces and inserted separators. Element validation measures text length once while explicitly rejecting surrogate-splitting endpoints for every range/join. |
 | Synthetic navigation prototypes were converted before their final semantic elements were assigned. | Identity is seeded from canonical navigation text and final content is converted once. Source-page set collection avoids unnecessary per-element sorting. |
 | Cancelled demo conversions retained the entire old book, including raw pages and cover data. | Conversion tasks retain their needed semantic value projection and compare an object identifier plus generation, without retaining the old book solely for an identity check. |
 | Raw native text was handled as optional even though the public field is a String. | Empty text gets an accurate explicit message; the invalid optional fallback is removed. |
@@ -33,17 +34,48 @@ individually; it also checks their exact preserved text and valid attribution.
 
 | Surface | Review/coverage | Execution status here |
 | --- | --- | --- |
-| Parser/source selection | Native selections and accepted OCR observations feed evidence; conversion never extracts or OCRs again. Cleanup rebases exact removed-line ranges and releases detailed evidence after reconstruction. | Static review; Apple parser tests pending. |
-| Paragraphs and barriers | Local typography/spacing/margins; supported page/column joins; headings, structures, missing pages and genuine chapter boundaries are not skipped. Sparse and conflicting evidence remains conservative. | Exact regressions and native golden evaluation added; not executed. |
-| Provenance/persistence | UTF-16 bounds and Unicode endpoints remain checked, including unsorted/overlapping/empty intervals and continuation offsets. Older schema-1 records still decode. | Static review and new regressions; Swift execution pending. |
-| Conversion | Shared filters/order/title rules, escaping, fence collisions, separate list containers, explicit blank evidence and leading preformatted line endings. | Eight shared literal export contracts checked with independent Markdown/HTML parsers. Swift parity test pending. |
-| Demo | Source/element inspection, all contributing pages, stale import/conversion guards, exact snapshot export, source access ownership and queued-scroll guards. Native and real Vision imports feed every format through the public APIs. | Hosted macOS/iOS regressions added; compilation, runtime and visual checks pending. |
-| Resources | Transient scalar evidence, retained source/semantic/presentation values and asynchronous conversion ownership reviewed. Opt-in matched-head/baseline and Unicode model measurements prepared. | No Apple runtime/RSS measurements collected. |
+| Parser/source selection | Native selections and accepted OCR observations feed evidence; conversion never extracts or OCRs again. Cleanup rebases exact removed-line ranges and releases detailed evidence after reconstruction. | First macOS package run executed native/OCR paths; fixes below await rerun. |
+| Paragraphs and barriers | Local typography/spacing/margins; supported page/column joins; headings, structures, missing pages and genuine chapter boundaries are not skipped. Sparse and conflicting evidence remains conservative. | Six native golden cases passed across Auto/Always/Never. Two continuity cases need the CI fixes below. |
+| Provenance/persistence | UTF-16 bounds and Unicode endpoints remain checked, including unsorted/overlapping/empty intervals and continuation offsets. Older schema-1 records still decode. | Darwin exposed surrogate-splitting endpoints; explicit validation is added, pending rerun. |
+| Conversion | Shared filters/order/title rules, escaping, fence collisions, separate list containers, explicit blank evidence and leading preformatted line endings. | Eight shared literal export contracts checked with independent Markdown/HTML parsers. Swift parity test also passed in the first package run. |
+| Demo | Source/element inspection, all contributing pages, stale import/conversion guards, exact snapshot export, source access ownership and queued-scroll guards. Native and real Vision imports feed every format through the public APIs. | iOS archive and universal macOS demo build passed at the prior head. Hosted tests and visual checks remain pending. |
+| Resources | Transient scalar evidence, retained source/semantic/presentation values and asynchronous conversion ownership reviewed. Opt-in matched-head/baseline and Unicode model measurements prepared. | New opt-in resource cases skipped; existing layout timing/RSS reports ran, without a pre-semantic baseline. |
 
 Tree-sitter parsed all 110 source/test/demo Swift files without syntax errors;
 this is not compilation or type checking. JSON export fixtures, project YAML and
 entitlements were structurally checked, and whitespace checks passed. No workflow
-was manually dispatched.
+was manually dispatched by the assistant.
+
+### First Apple CI run and follow-up fixes
+
+The user dispatched [Fast CI #6](https://github.com/hoangbkit/PDFKitAudio/actions/runs/38222970173)
+and [Demo Release #6](https://github.com/hoangbkit/PDFKitAudio/actions/runs/38222991118)
+at `d90a5a40b4d11a509a72ab4be186fa2e2381bf70` on Xcode 26.3/macOS 26.
+The package compiled and ran **395 methods: 4 skipped, 12 assertion failures
+across 8 methods**. The separate release workflow generated the demo project,
+archived iOS and built the universal macOS demo successfully. Hosted demo tests
+were not run. These results apply to that exact prior commit, not this follow-up.
+
+The failures led to two implementation fixes:
+
+- Darwin Foundation accepted `NSRange` endpoints inside a UTF-16 surrogate pair.
+  Explicit checks now reject those endpoints, including zero-length continuation
+  offsets, at construction, lookup and decoding.
+- A page's sole narrow/centered prose block could meet the pull-quote score without
+  independent callout context. That score now requires another block; the
+  unchanged mirrored/different-page-size parser test still requires one complete
+  paragraph with attribution to both pages. A focused classifier regression is added.
+
+The remaining expectations are corrected against existing contracts: Unicode
+spans refer to **cleaned** text (control cleanup removes the emoji ZWJ), a
+reconstructed first element can have an unspecified leading boundary, and the
+heading-barrier fixture now supplies three incoming body lines for independent
+spacing evidence. Exact text, span checks and structural barriers remain asserted.
+No canonical/geometry quality threshold or resource gate is relaxed.
+
+The follow-up passes local syntax/whitespace checks. **It has not yet been run on
+Apple CI; the failed suite is not reported as green.** No workflow was dispatched
+or rerun by the assistant.
 
 ### Independent rendering contracts
 

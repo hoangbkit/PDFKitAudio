@@ -87,6 +87,11 @@ final class PdfSemanticModelTests: XCTestCase {
         XCTAssertEqual(text.utf16.count, 4)
         XCTAssertEqual(try PdfTextRange(location: 1, length: 2).substring(in: text), "😀")
         XCTAssertThrowsError(try PdfTextRange(location: 1, length: 1).substring(in: text))
+        XCTAssertThrowsError(try PdfTextRange(location: 2, length: 0).substring(in: text))
+        XCTAssertThrowsError(try PdfTextRange(location: 2, length: 1).substring(in: text))
+        XCTAssertEqual(try PdfTextRange(location: 1, length: 0).substring(in: text), "")
+        XCTAssertEqual(try PdfTextRange(location: 3, length: 0).substring(in: text), "")
+        XCTAssertEqual(try PdfTextRange(location: 4, length: 0).substring(in: text), "")
         XCTAssertThrowsError(try PdfTextRange(location: -1, length: 1))
         XCTAssertThrowsError(try PdfTextRange(location: Int.max, length: 1))
         XCTAssertThrowsError(try JSONDecoder().decode(PdfTextRange.self,
@@ -200,7 +205,14 @@ final class PdfSemanticModelTests: XCTestCase {
             XCTAssertFalse(elements.isEmpty)
             XCTAssertEqual(elements.map(\.text), nonEmpty.map(\.text))
             XCTAssertTrue(elements.allSatisfy { $0.kind == .preservedContent })
-            XCTAssertTrue(elements.allSatisfy { $0.leadingBoundary?.decision == .unresolved })
+            // Reconstructed first-page content has no preceding boundary. The
+            // legacy fallback explicitly supplies unresolved/legacyLayout.
+            if book === native {
+                XCTAssertNil(elements[0].leadingBoundary)
+            } else {
+                XCTAssertEqual(elements[0].leadingBoundary?.decision, .unresolved)
+            }
+            XCTAssertTrue(elements.dropFirst().allSatisfy { $0.leadingBoundary?.decision == .unresolved })
             for element in elements {
                 let span = try XCTUnwrap(element.sourceSpans.first)
                 let page = try XCTUnwrap(book.pages.first { $0.pageIndex == span.pageIndex })

@@ -4,6 +4,21 @@ import XCTest
 @testable import PDFKitAudio
 
 final class PdfLayoutRoleClassifierTests: XCTestCase {
+    func testSoleNarrowProseBlockHasNoIndependentPullQuoteContext() {
+        let incoming = ["to work correctly while preserving sentence continuity.",
+                        "The following line still belongs to this paragraph.",
+                        "All contributing source ranges remain available."]
+        let lines = incoming.enumerated().flatMap { index, text in
+            block(index, text: text, x: 0.20, y: 0.12 + CGFloat(index) * 0.025,
+                width: 0.34, height: 0.012, font: 12).lines
+        }
+        let prose = PdfLayoutBlock(id: 0, lines: lines, text: incoming.joined(separator: "\n"),
+            rect: lines.dropFirst().reduce(lines[0].rect) { $0.union($1.rect) }, sourceOrder: 0)
+        let analysis = analyze([prose])
+        XCTAssertEqual(analysis.role(for: 0), .body)
+        XCTAssertTrue(analysis.readingOrderHints.pullQuoteBlockIDs.isEmpty)
+    }
+
     func testHeaderDetectionDoesNotInferLabelsFromSubstrings() throws {
         let strings = ["Surname", "Updated", "Totals", "Alice", "Yesterday", "42"]
         let blocks = strings.enumerated().map { index, text in

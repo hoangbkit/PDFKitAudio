@@ -40,12 +40,20 @@ public struct PdfTextRange: Hashable, Codable, Sendable {
     }
 
     /// Internal bulk validation reuses a length measured from this exact String.
-    /// Foundation still validates each endpoint's Unicode boundary.
+    /// Check scalar boundaries explicitly: Darwin Foundation can accept an
+    /// NSRange endpoint in the middle of a UTF-16 surrogate pair.
     func stringRange(in text: String, utf16Count: Int) throws -> Range<String.Index> {
         guard upperBound <= utf16Count else {
             throw PdfSemanticError.rangeOutOfBounds
         }
-        guard let range = Range(nsRange, in: text) else {
+        let units = text.utf16
+        let start = units.index(units.startIndex, offsetBy: location)
+        let end = units.index(start, offsetBy: length)
+        func isScalarBoundary(_ index: String.UTF16View.Index) -> Bool {
+            index == units.endIndex || !(0xDC00...0xDFFF).contains(units[index])
+        }
+        guard isScalarBoundary(start), isScalarBoundary(end),
+              let range = Range(nsRange, in: text) else {
             throw PdfSemanticError.invalidTextRange
         }
         return range

@@ -49,5 +49,13 @@ final class PdfSemanticFinalReviewTests: XCTestCase {
         XCTAssertThrowsError(try PdfSemanticElement(content: .paragraph(text: text), sourceSpans: [invalidSpan]))
         XCTAssertThrowsError(try PdfSemanticElement(content: .paragraph(text: text), continuations: [PdfSemanticContinuation(outputOffset: 2)]))
         XCTAssertThrowsError(try PdfSemanticElement(content: .paragraph(text: text), continuations: [PdfSemanticContinuation(outputOffset: text.utf16.count + 1)]))
+        var encoded = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(element)) as? [String: Any])
+        encoded["continuations"] = [["outputOffset": 2, "reasons": []]]
+        XCTAssertThrowsError(try JSONDecoder().decode(PdfSemanticElement.self, from: JSONSerialization.data(withJSONObject: encoded)))
+        encoded["continuations"] = []
+        var encodedSpans = try XCTUnwrap(encoded["sourceSpans"] as? [[String: Any]])
+        encodedSpans[0]["outputRange"] = ["location": 2, "length": 1]
+        encoded["sourceSpans"] = encodedSpans
+        XCTAssertThrowsError(try JSONDecoder().decode(PdfSemanticElement.self, from: JSONSerialization.data(withJSONObject: encoded)))
     }
 }

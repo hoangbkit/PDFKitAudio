@@ -135,7 +135,9 @@ final class PdfSemanticContinuityTests: XCTestCase {
         let unicode = "Café 👩🏽‍💻 日本語 repeats with enough words for ordinary prose."
         let repeated = try [page(0, [unicode, unicode, unicode], y: 0.74), page(1, [unicode, unicode, unicode])]
         let element = try XCTUnwrap(PdfSemanticContentBuilder.elements(from: repeated).first)
-        XCTAssertEqual(element.sourceSpans.filter { $0.pageIndex == 1 }.map { $0.sourceRange.location }, [0, unicode.utf16.count + 1, (unicode.utf16.count + 1) * 2])
+        let cleanedLine = PdfTextCleaner.cleanPage(unicode, configuration: .minimal)
+        XCTAssertEqual(element.text, Array(repeating: cleanedLine, count: 6).joined(separator: " "))
+        XCTAssertEqual(element.sourceSpans.filter { $0.pageIndex == 1 }.map { $0.sourceRange.location }, [0, cleanedLine.utf16.count + 1, (cleanedLine.utf16.count + 1) * 2])
         try assertAttribution([element], pages: repeated)
     }
 
@@ -249,9 +251,9 @@ final class PdfSemanticContinuityTests: XCTestCase {
             let book = try PdfParser(configuration: .init(ocr: .init(mode: .never), layout: .init(mode: mode), cleanup: .minimal,
                 extractCoverImage: false)).parse(data: data)
             let elements = book.semanticDocument.chapters.flatMap(\.elements)
-            XCTAssertEqual(elements.map(\.kind), [.paragraph])
-            XCTAssertEqual(elements[0].text, (outgoing + incoming).joined(separator: " "))
-            XCTAssertEqual(elements[0].sourcePageIndexes, [0, 1])
+            XCTAssertEqual(elements.map(\.kind), [.paragraph], "layout \(mode)")
+            XCTAssertEqual(elements[0].text, (outgoing + incoming).joined(separator: " "), "layout \(mode)")
+            XCTAssertEqual(elements[0].sourcePageIndexes, [0, 1], "layout \(mode)")
             XCTAssertEqual(book.allPlainText(separator: " / "), book.pages.map(\.text).joined(separator: " / "))
             try assertAttribution(elements, pages: book.pages)
         }
@@ -392,6 +394,7 @@ final class PdfSemanticContinuityTests: XCTestCase {
         let result = try columnPage(validated: true, headingAtTransition: true)
         XCTAssertEqual(result.elements.map(\.kind), [.paragraph, .heading, .paragraph])
         XCTAssertEqual(result.elements[1].text, incoming[0])
+        XCTAssertEqual(result.elements[2].text, (Array(incoming.dropFirst()) + ["The next physical line completes the new paragraph."]).joined(separator: " "))
         XCTAssertTrue(result.elements.allSatisfy { $0.continuations.isEmpty })
         try assertAttribution(result.elements, pages: [result])
     }
@@ -419,10 +422,12 @@ final class PdfSemanticContinuityTests: XCTestCase {
     }
 
     private func columnPage(validated: Bool, headingAtTransition: Bool = false) throws -> PdfPageContent {
-        let texts = outgoing + incoming
+        // With a heading, supply three body lines after it so this barrier test
+        // has an independent prose spacing baseline in the incoming lane.
+        let texts = outgoing + incoming + (headingAtTransition ? ["The next physical line completes the new paragraph."] : [])
         let candidates = texts.enumerated().map { index, text in
             PdfSemanticLineCandidate(text: text, rect: CGRect(x: index < 3 ? 0.08 : 0.56,
-                y: 0.12 + CGFloat(index % 3) * 0.025, width: 0.32, height: index == 3 && headingAtTransition ? 0.035 : 0.02),
+                y: 0.12 + CGFloat(index < 3 ? index : index - 3) * 0.025, width: 0.32, height: index == 3 && headingAtTransition ? 0.035 : 0.02),
                 fontSize: index == 3 && headingAtTransition ? 20 : 12, role: index == 3 && headingAtTransition ? .heading : .body,
                 lane: index < 3 ? "left" : "right", blockID: index < 3 ? 0 : 1,
                 transitionBefore: index == 3 && validated ? .init(previousBlockID: 0, fromLane: "left", confidence: 0.94) : nil)

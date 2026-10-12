@@ -7,8 +7,9 @@ same-page prose. Pass 3 adds supported page/column joins and synthetic-section
 ownership. Pass 4 adds shared configurable conversion and adopts it for parser
 chapter text/previews. Pass 5 adds the shared rich demo with source inspection and
 configurable exports. Pass 6 reviews correctness/resource use and adds targeted
-fixes and evaluation/measurement harnesses. Apple execution and device validation
-remain pending; see [the review](SEMANTIC_REVIEW.md). Speech segmentation remains app-owned.
+fixes and evaluation/measurement harnesses. Apple CI has executed the package
+suite and identified follow-up fixes; a passing rerun and device validation remain
+pending; see [the review](SEMANTIC_REVIEW.md). Speech segmentation remains app-owned.
 
 ## Swift API
 

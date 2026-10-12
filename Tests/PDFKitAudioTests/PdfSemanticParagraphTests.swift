@@ -196,10 +196,14 @@ final class PdfSemanticParagraphTests: XCTestCase {
     func testRepeatedUnicodeTextMapsEachOccurrenceUsingUTF16() throws {
         let line = "Café 👩🏽‍💻 日本語 repeats with enough words for ordinary prose."
         let result = try reconstruct(candidates([line, line, line]))
+        // Spans index cleaned page text, whose existing control cleanup removes
+        // the emoji's ZWJ; raw candidate offsets are not source offsets.
+        let cleanedLine = PdfTextCleaner.cleanPage(line, configuration: .minimal)
         let element = try XCTUnwrap(result.elements.first)
         XCTAssertEqual(element.kind, .paragraph)
-        XCTAssertEqual(element.sourceSpans.map { $0.sourceRange.location }, [0, line.utf16.count + 1, (line.utf16.count + 1) * 2])
-        XCTAssertEqual(element.sourceSpans.map { $0.outputRange.location }, [0, line.utf16.count + 1, (line.utf16.count + 1) * 2])
+        XCTAssertEqual(element.text, Array(repeating: cleanedLine, count: 3).joined(separator: " "))
+        XCTAssertEqual(element.sourceSpans.map { $0.sourceRange.location }, [0, cleanedLine.utf16.count + 1, (cleanedLine.utf16.count + 1) * 2])
+        XCTAssertEqual(element.sourceSpans.map { $0.outputRange.location }, [0, cleanedLine.utf16.count + 1, (cleanedLine.utf16.count + 1) * 2])
         try assertExactMapping(result)
         let repeatResult = try reconstruct(candidates([line, line, line]))
         XCTAssertEqual(repeatResult.elements, result.elements)
