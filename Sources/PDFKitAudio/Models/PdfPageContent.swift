@@ -37,6 +37,8 @@ public struct PdfPageContent: Identifiable, Hashable, Sendable {
     /// Confidence in the selected extraction, normalized to `0...1`.
     /// Native text uses `1`, empty pages use `0`, and OCR uses Vision confidence.
     public let confidence: Double
+    /// Derived semantic content does not redefine canonical page equality/hash.
+    let reconstructedElements: [PdfSemanticElement]?
 
     public init(
         pageIndex: Int,
@@ -45,19 +47,41 @@ public struct PdfPageContent: Identifiable, Hashable, Sendable {
         extractionSource: PdfExtractionSource,
         confidence: Double
     ) {
+        self.init(pageIndex: pageIndex, nativeText: nativeText, text: text,
+            extractionSource: extractionSource, confidence: confidence, elements: nil)
+    }
+
+    init(pageIndex: Int, nativeText: String, text: String,
+         extractionSource: PdfExtractionSource, confidence: Double,
+         elements: [PdfSemanticElement]?) {
         self.pageIndex = pageIndex
         self.nativeText = nativeText
         self.text = text
         self.extractionSource = extractionSource
         self.confidence = min(1, max(0, confidence))
+        self.reconstructedElements = elements
     }
 
     public var isOCRSourced: Bool { extractionSource == .ocr }
     public var isEmpty: Bool { extractionSource == .empty || text.isEmpty }
 
-    /// Conservative pass-1 projection with exact cleaned-page attribution.
-    /// It preserves physical wraps and does not claim to detect paragraphs.
+    /// Reconstructed same-page content when supported by captured geometry;
+    /// otherwise preserves selected text without claiming semantic paragraphs.
     public var elements: [PdfSemanticElement] {
-        PdfSemanticContentBuilder.elements(from: [self])
+        reconstructedElements ?? PdfSemanticContentBuilder.elements(from: [self])
+    }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.pageIndex == rhs.pageIndex && lhs.nativeText == rhs.nativeText
+            && lhs.text == rhs.text && lhs.extractionSource == rhs.extractionSource
+            && lhs.confidence == rhs.confidence
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(pageIndex)
+        hasher.combine(nativeText)
+        hasher.combine(text)
+        hasher.combine(extractionSource)
+        hasher.combine(confidence)
     }
 }

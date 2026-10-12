@@ -185,6 +185,20 @@ enum PdfPositionedTextExtractor {
             writingDirection: direction)
     }
 
+    /// Reuses captured selections, without another extraction or glyph scan.
+    static func semanticCandidates(page: PDFPage, lineSelections: [PDFSelection]?) -> [PdfSemanticLineCandidate] {
+        guard page.rotation == 0, let lineSelections else { return [] }
+        return lineSelections.compactMap { selection in
+            guard let raw = selection.string else { return nil }
+            let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return nil }
+            let rect: CGRect? = textRanges(in: selection, page: page).count == 1
+                ? PdfLayoutGeometry.normalizedPageRect(selection.bounds(for: page), page: page) : nil
+            return PdfSemanticLineCandidate(text: text, rect: rect,
+                fontSize: styleHints(from: selection.attributedString)?.semanticFontSize)
+        }
+    }
+
     private static func hasTightTypographicFit(_ selection: PDFSelection, page: PDFPage) -> Bool {
         guard let attributed = selection.attributedString else { return false }
         let natural = CGFloat(CTLineGetTypographicBounds(CTLineCreateWithAttributedString(attributed), nil, nil, nil))
@@ -582,15 +596,19 @@ enum PdfPositionedTextExtractor {
         var sawBold = false
         var sawItalic = false
         var sawFont = false
+        var weightedSizes: [(size: CGFloat, weight: Int)] = []
 
         attributedString.enumerateAttribute(
             .font,
             in: NSRange(location: 0, length: attributedString.length),
             options: []
-        ) { value, _, _ in
+        ) { value, range, _ in
             guard let hints = platformFontHints(from: value) else { return }
             sawFont = true
             sizes.append(hints.size)
+            let run = (attributedString.string as NSString).substring(with: range)
+            let weight = run.unicodeScalars.filter { !CharacterSet.whitespacesAndNewlines.contains($0) }.count
+            if weight > 0 { weightedSizes.append((hints.size, weight)) }
             sawBold = sawBold || hints.isBold
             sawItalic = sawItalic || hints.isItalic
         }
@@ -598,10 +616,18 @@ enum PdfPositionedTextExtractor {
         guard sawFont else { return nil }
         let sortedSizes = sizes.sorted()
         let medianSize = sortedSizes.isEmpty ? nil : sortedSizes[sortedSizes.count / 2]
+        let totalWeight = weightedSizes.reduce(0) { $0 + $1.weight }
+        var semanticSize: CGFloat?
+        var consumed = 0
+        for value in weightedSizes.sorted(by: { $0.size < $1.size }) {
+            consumed += value.weight
+            if consumed * 2 >= totalWeight { semanticSize = value.size; break }
+        }
         return PdfLayoutStyleHints(
             fontSize: medianSize,
             isBold: sawBold,
-            isItalic: sawItalic
+            isItalic: sawItalic,
+            semanticFontSize: semanticSize
         )
     }
 

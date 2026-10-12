@@ -2,15 +2,16 @@ import Foundation
 
 /// Page-local orchestration for the geometry-first layout pipeline.
 ///
-/// This type deliberately returns only selected text plus compact document-level
-/// fingerprints. Full fragment/line/block graphs die with the page so parser
-/// memory remains bounded for long documents.
+/// This type returns selected text, document fingerprints and page-local semantic
+/// candidates. The parser immediately reduces candidates to ranges/geometry;
+/// full fragment/line/block graphs die with the page.
 enum PdfLayoutAnalyzer {
     struct Result {
         let text: String
         let fingerprints: [PdfDocumentLayoutFingerprint]
         let assessment: PdfLayoutComplexityAssessment
         let readingOrder: PdfReadingOrderResult
+        let semanticLines: [PdfSemanticLineCandidate]
     }
 
     private static let minimumReadingOrderConfidence = 0.62
@@ -160,10 +161,28 @@ enum PdfLayoutAnalyzer {
             return nil
         }
 
+        var semanticLanes: [Int: String] = [:]
+        for region in layout.regions {
+            for column in region.columns {
+                for blockID in column.blockIDs {
+                    semanticLanes[blockID] = "region:\(region.id):column:\(column.id)"
+                }
+            }
+            if region.kind == .singleColumn {
+                for blockID in region.primaryBlockIDs where semanticLanes[blockID] == nil {
+                    semanticLanes[blockID] = "region:\(region.id)"
+                }
+            }
+        }
+        var semanticLines: [PdfSemanticLineCandidate] = []
         let analyzedText = materialize(
             blocks: blocks,
             orderedBlockIDs: readingOrder.orderedBlockIDs,
-            analysis: special
+            analysis: special,
+            semanticLines: { semanticLines = $0 },
+            semanticLane: { blockID in
+                semanticLanes[blockID] ?? "isolated:\(blockID)"
+            }
         )
         guard passesSanityChecks(
             output: analyzedText,
@@ -183,7 +202,8 @@ enum PdfLayoutAnalyzer {
             text: analyzedText,
             fingerprints: fingerprints,
             assessment: assessment,
-            readingOrder: readingOrder
+            readingOrder: readingOrder,
+            semanticLines: semanticLines
         )
         finishDiagnostics(.accepted, reason: columnLayout == nil
             ? "Layout reconstruction passed all structural, confidence, and information-safety gates."
@@ -332,7 +352,9 @@ enum PdfLayoutAnalyzer {
     static func materialize(
         blocks: [PdfLayoutBlock],
         orderedBlockIDs: [Int],
-        analysis: PdfSpecialStructureAnalysis
+        analysis: PdfSpecialStructureAnalysis,
+        semanticLines: (([PdfSemanticLineCandidate]) -> Void)? = nil,
+        semanticLane: (Int) -> String = { _ in "source" }
     ) -> String {
         let blockByID = Dictionary(uniqueKeysWithValues: blocks.map { ($0.id, $0) })
         let rankedTables = analysis.tables
@@ -359,6 +381,13 @@ enum PdfLayoutAnalyzer {
         let rolesByID = Dictionary(analysis.assignments.map { ($0.blockID, $0.role) },
             uniquingKeysWith: { first, _ in first })
         var parts: [String] = []
+        var semanticCandidates: [PdfSemanticLineCandidate] = []
+        func recordPreserved(_ text: String, role: PdfLayoutRole, lane: String, blockID: Int) {
+            guard semanticLines != nil else { return }
+            semanticCandidates += PdfSemanticPageEvidence.textLines(text).map {
+                PdfSemanticLineCandidate(text: $0.text, role: role, lane: lane, blockID: blockID)
+            }
+        }
         parts.reserveCapacity(orderedBlockIDs.count)
 
         for blockID in orderedBlockIDs {
@@ -372,16 +401,24 @@ enum PdfLayoutAnalyzer {
                 for fragment in fragments {
                     if let tableIndex = tableIndexByFragmentID[fragment.id] {
                         if !residual.isEmpty {
+                            recordPreserved(residual.joined(separator: "\n"), role: .unknown,
+                                lane: "residual:\(blockID)", blockID: blockID)
                             parts.append(residual.joined(separator: "\n")); residual.removeAll()
                         }
                         if emittedTables.insert(tableIndex).inserted {
                             parts.append(analysis.tables[tableIndex].linearizedText)
+                            recordPreserved(analysis.tables[tableIndex].linearizedText, role: .tableCell,
+                                lane: "table:\(tableIndex)", blockID: blockID)
                         }
                     } else {
                         residual.append(fragment.text.trimmingCharacters(in: .whitespacesAndNewlines))
                     }
                 }
-                if !residual.isEmpty { parts.append(residual.joined(separator: "\n")) }
+                if !residual.isEmpty {
+                    parts.append(residual.joined(separator: "\n"))
+                    recordPreserved(residual.joined(separator: "\n"), role: .unknown,
+                        lane: "residual:\(blockID)", blockID: blockID)
+                }
                 continue
             }
 
@@ -398,9 +435,17 @@ enum PdfLayoutAnalyzer {
             }
             if !text.isEmpty {
                 parts.append(text)
+                if semanticLines != nil {
+                    semanticCandidates += block.lines.map {
+                        PdfSemanticLineCandidate(text: $0.text, rect: $0.rect,
+                            fontSize: $0.semanticFontSize, role: rolesByID[blockID] ?? .unknown,
+                            lane: semanticLane(blockID), blockID: blockID)
+                    }
+                }
             }
         }
 
+        semanticLines?(semanticCandidates)
         return parts.joined(separator: "\n\n")
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }

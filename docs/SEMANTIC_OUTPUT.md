@@ -1,9 +1,9 @@
-# Semantic output — pass 1
+# Semantic output — passes 1–2
 
 Issue [#9](https://github.com/hoangbkit/PDFKitAudio/issues/9) adds document structure
 for Swift apps that display extracted content and handle their own TTS chunking.
-This pass establishes models and compatible accessors. It does not introduce new
-paragraph heuristics, speech segments, exporters or demo behavior.
+Pass 1 establishes models and compatible accessors. Pass 2 reconstructs supported
+same-page prose. Speech segments, exporters and demo changes remain separate work.
 
 ## Swift API
 
@@ -39,21 +39,41 @@ let document = PdfSemanticDocument(title: "Document", chapters: [
 ])
 ```
 
-Typed cases permit caller construction; they do not assert that pass 1's parser
+Typed cases permit caller construction; they do not assert that the parser
 already recognizes every role. Tables/formulas retain text, not an inferred cell
 grid, LaTeX or a generated interpretation. Array order is authoritative; `order`
 is chapter metadata and is not used to silently reorder caller-supplied arrays.
 
 ## Current parser and compatibility projection
 
-`PdfPageContent.elements` returns preserved content with full cleaned-page
-attribution. Chapter construction supplies corresponding ordered elements from
-its retained nonempty pages. `chapter.semanticContent` and
-`book.semanticDocument` expose that projection without another extraction pass.
+`PdfPageContent.elements` returns reconstructed same-page elements when accepted
+source order and geometry support them. Chapter construction collects the elements
+from its retained nonempty pages. `chapter.semanticContent` and
+`book.semanticDocument` expose this content without another extraction pass.
 
-The entire selected page text is one `preservedContent` element. Neither existing
-single/double newlines nor a page boundary are promoted to proven paragraphs.
-Page transitions carry `unresolved` decisions. Gaps in retained source page indexes
+Local line-height/font/spacing/margin profiles guide prose decisions within a
+reading lane. Ordinary physical wraps are joined with spaces (or script/word-wrap
+appropriate joins). Paragraph gaps use the local baseline and sentence completion;
+more modest gaps also require a short completed line and a margin return. Repeated
+first-line indentation can establish paragraphs without terminal punctuation.
+Uniform double spacing remains a wrap pattern. A period, capital letter, legacy
+heading hint, bold run or block boundary alone does not create a paragraph.
+Native semantic font sizes are weighted by non-whitespace run length, separately
+from legacy layout style hints. Typographic headings are currently level 1;
+heading hierarchy is not inferred.
+
+Conflicting evidence, inset content, lane changes and unsupported structural roles
+remain preserved content. Code/list/formula cues and short verse are conservative
+barriers, not comprehensive genre recognition. Long verse, sparse pages, unusual
+typography, rotated native fast-path pages and ambiguous layouts may remain
+unresolved or require further evaluation. Recovery is heuristic; no PDF can
+guarantee that every visual paragraph is reconstructed correctly.
+
+If geometry is unavailable or its complete sequence cannot be aligned exactly to
+cleaned selected text, the whole page remains one `preservedContent` element.
+Existing single/double newlines alone never prove a semantic paragraph. `.never`
+does not capture geometry and keeps the whole-page projection. Page/column joining
+is deferred. Page transitions carry `unresolved` decisions. Gaps in retained source page indexes
 also carry `missingOrEmptyPage`; this distinguishes an uncertain gap from direct
 adjacency. Whitespace-only pages remain excluded by the existing chapter policy.
 
@@ -64,6 +84,8 @@ An explicit empty array remains empty. Supplying elements does not rewrite legac
 `plainText`, `htmlPreview`, metrics, IDs or TTS behavior; callers supplying both
 representations are responsible for keeping them consistent in this initial API.
 Chapter equality/hash continue to use the existing chapter identity.
+Page equality/hash continue to compare canonical text/provenance fields; compare
+`elements` or `semanticDocument` explicitly to inspect semantic changes.
 
 Existing parser text, `.never`, TOC navigation, canonical
 `allPlainText(separator:)` overrides and audiobook APIs retain their behavior.
@@ -84,12 +106,20 @@ indexing a String by integer. It rejects out-of-bounds and invalid Unicode range
 `span.sourceText(in: page)` also checks that the supplied page index matches.
 Source bounds cannot be checked until the corresponding page is supplied.
 
-Source/output lengths may differ after future dehyphenation or normalization.
+Source/output lengths may differ after discretionary-hyphen normalization.
 Inserted output spaces can be unmapped; a zero-length output range can attribute
 removed source characters. Spans retain source order and may overlap for
 many-to-one transformations. This is interval provenance, not a bijection for
 every character. `sourcePageIndexes` lists exact contributing pages, excluding
 unattributed gaps.
+
+Reconstruction maps physical lines sequentially, rather than searching for repeated
+text. Compact ranges/geometry are rebased after document header/footer cleanup
+using the exact removed line indexes, then released after reconstruction. Page
+cleanup that combines multiple physical lines has no reliable single-line box;
+that segment stays conservative. Hard wrap hyphens are retained by the semantic
+joiner; the existing page-local cleanup policy still runs before it. Disabling
+`retainNativeText` keeps semantic content and cleaned-text attribution.
 
 ## Persistence
 
@@ -104,8 +134,8 @@ objects. Retain the source PDF/page text separately when source lookups are need
 
 ## Remaining implementation passes
 
-1. **This pass:** types, spans, boundary decisions, persistence and compatibility.
-2. Same-page paragraph recovery, local typography and inline-emphasis safeguards.
+1. **Implemented:** types, spans, boundary decisions, persistence and compatibility.
+2. **Implemented:** same-page paragraph recovery, local typography and inline-emphasis safeguards.
 3. Cross-page/column continuity, cleanup-aware mapping and synthetic sections.
 4. Shared text/Markdown/HTML conversion with element filters and title options.
 5. Rich shared macOS/iOS demo with source inspection and conversion previews.

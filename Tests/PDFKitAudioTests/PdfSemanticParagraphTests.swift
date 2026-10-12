@@ -1,0 +1,351 @@
+import Foundation
+import PDFKit
+import XCTest
+@testable import PDFKitAudio
+
+final class PdfSemanticParagraphTests: XCTestCase {
+    private let prose = [
+        "This first physical line contains a complete sentence.",
+        "The next sentence starts here and continues with useful detail.",
+        "The final physical line completes this ordinary prose paragraph.",
+        "Another paragraph begins with enough words to establish prose.",
+        "Its second physical line continues the same discussion naturally.",
+        "The last physical line finishes the second paragraph completely."
+    ]
+
+    func testSentenceEndsAndUppercaseStartsDoNotSplitPhysicalWraps() throws {
+        let result = try reconstruct(candidates(Array(prose.prefix(3))))
+        XCTAssertEqual(result.elements.map(\.kind), [.paragraph])
+        XCTAssertEqual(result.elements.map(\.text), [prose.prefix(3).joined(separator: " ")])
+        try assertExactMapping(result)
+    }
+
+    func testArtificialBlockSeparatorsAndInlineHeadingHintsDoNotSplitProse() throws {
+        let lines = Array(prose.prefix(3)).enumerated().map { index, text in
+            candidate(text, index: index, role: index == 1 ? .heading : .body, block: index)
+        }
+        let result = try reconstruct(lines, separator: "\n\n")
+        XCTAssertEqual(result.elements.map(\.text), [prose.prefix(3).joined(separator: " ")])
+        XCTAssertEqual(result.elements.map(\.kind), [.paragraph])
+        XCTAssertTrue(result.page.text.contains("\n\n"))
+        try assertExactMapping(result)
+    }
+
+    func testStrongGapAndSentenceEndingSeparateRealParagraphs() throws {
+        let result = try reconstruct(candidates(prose, extraGap: 0.04))
+        XCTAssertEqual(result.elements.map(\.kind), [.paragraph, .paragraph])
+        XCTAssertEqual(result.elements.map(\.text), [prose.prefix(3).joined(separator: " "), prose.suffix(3).joined(separator: " ")])
+        XCTAssertEqual(result.elements[1].leadingBoundary?.decision, .newParagraph)
+        XCTAssertEqual(result.elements[1].leadingBoundary?.reasons, [.spacing])
+        try assertExactMapping(result)
+    }
+
+    func testShortEmphasizedFragmentDoesNotChangeBodyTypographyOrSplitProse() throws {
+        let fragments = [
+            PdfLayoutFragment(id: 0, text: "Emphasis", rect: CGRect(x: 0.12, y: 0.125, width: 0.10, height: 0.03),
+                source: .native, confidence: 1, sourceOrder: 0,
+                style: .init(fontSize: 20, isBold: true, isItalic: false)),
+            PdfLayoutFragment(id: 1, text: "within a long ordinary body line with enough words to establish prose.",
+                rect: CGRect(x: 0.22, y: 0.125, width: 0.65, height: 0.02), source: .native, confidence: 1, sourceOrder: 1,
+                style: .init(fontSize: 12, isBold: false, isItalic: false))
+        ]
+        let line = PdfLayoutLine(id: 1, fragments: fragments, text: fragments.map(\.text).joined(separator: " "),
+            rect: CGRect(x: 0.12, y: 0.125, width: 0.75, height: 0.03), writingDirection: .leftToRight, sourceOrder: 0)
+        XCTAssertEqual(line.semanticFontSize, 12)
+        var lines = candidates(Array(prose.prefix(3)))
+        lines[1] = .init(text: line.text, rect: line.rect, fontSize: line.semanticFontSize, role: .heading, blockID: 1)
+        let result = try reconstruct(lines)
+        XCTAssertEqual(result.elements.map(\.kind), [.paragraph])
+        XCTAssertEqual(result.elements[0].text, [prose[0], line.text, prose[2]].joined(separator: " "))
+        try assertExactMapping(result)
+    }
+
+    func testModerateGapNeedsShortCompletedLineAndMarginReturn() throws {
+        var lines = candidates(prose, extraGap: 0.01)
+        lines[2] = candidate("The paragraph ends.", index: 2, width: 0.35)
+        let result = try reconstruct(lines)
+        XCTAssertEqual(result.elements.map(\.kind), [.paragraph, .paragraph])
+        XCTAssertEqual(result.elements[1].leadingBoundary?.reasons, [.spacing, .lineExtent])
+        try assertExactMapping(result)
+    }
+
+    func testRepeatedFirstLineIndentationSplitsEvenWithoutTerminalPunctuation() throws {
+        var text = prose
+        text[2] = "This paragraph stops without any terminal punctuation"
+        let lines = text.enumerated().map { index, value in
+            candidate(value, index: index, x: index == 0 || index == 3 ? 0.145 : 0.12,
+                width: index == 0 || index == 3 ? 0.725 : 0.75)
+        }
+        let result = try reconstruct(lines)
+        XCTAssertEqual(result.elements.map(\.kind), [.paragraph, .paragraph])
+        XCTAssertEqual(result.elements[1].leadingBoundary?.reasons, [.indentation])
+        try assertExactMapping(result)
+    }
+
+    func testUniformDoubleSpacingDoesNotBecomeParagraphBoundaries() throws {
+        let lines = prose.enumerated().map { candidate($0.element, index: $0.offset, step: 0.04) }
+        let result = try reconstruct(lines)
+        XCTAssertEqual(result.elements.map(\.text), [prose.joined(separator: " ")])
+        XCTAssertEqual(result.elements.map(\.kind), [.paragraph])
+    }
+
+    func testIncompleteSentenceOrHyphenConflictingWithGapIsUnresolved() throws {
+        for ending in ["An incomplete sentence continues with more", "A word continues as impor-"] {
+            var text = prose
+            text[2] = ending
+            let result = try reconstruct(candidates(text, extraGap: 0.04))
+            XCTAssertEqual(result.elements.map(\.kind), [.preservedContent, .preservedContent])
+            XCTAssertEqual(result.elements.map(\.text), [text.prefix(3).joined(separator: "\n"), text.suffix(3).joined(separator: "\n")])
+            XCTAssertEqual(result.elements[1].leadingBoundary?.decision, .unresolved)
+            XCTAssertTrue(result.elements[1].leadingBoundary?.reasons.contains(.textualContinuation) == true)
+            try assertExactMapping(result)
+        }
+    }
+
+    func testSourceBlankLineConflictingWithGeometryRemainsUnresolved() throws {
+        let source = prose.prefix(3).joined(separator: "\n\n")
+        let marked = PdfSemanticLineCandidate.markingSourceBreaks(candidates(Array(prose.prefix(3))), sourceText: source)
+        let result = try reconstruct(marked, separator: "\n\n")
+        XCTAssertEqual(result.elements.map(\.kind), [.preservedContent, .preservedContent, .preservedContent])
+        XCTAssertEqual(result.elements[1].leadingBoundary?.decision, .unresolved)
+        XCTAssertTrue(result.elements[1].leadingBoundary?.reasons.contains(.explicitParagraph) == true)
+    }
+
+    func testTypographicHeadingIsSeparateFromBodyAndBoldHintAloneIsNotUsed() throws {
+        let heading = PdfSemanticLineCandidate(text: "Overview", rect: CGRect(x: 0.12, y: 0.04, width: 0.3, height: 0.035),
+            fontSize: 20, role: .heading, blockID: 9)
+        let result = try reconstruct([heading] + candidates(prose))
+        XCTAssertEqual(result.elements.map(\.kind), [.heading, .paragraph])
+        XCTAssertEqual(result.elements[0].content, .heading(level: 1, text: "Overview"))
+        XCTAssertEqual(result.elements[1].text, prose.joined(separator: " "))
+        try assertExactMapping(result)
+    }
+
+    func testUnsupportedCodePoetryListsAndFormulasKeepSourceLineStructure() throws {
+        let examples = [
+            ["let value = {", "    return 42", "}"],
+            ["A quiet dawn", "The river sleeps", "Until the light"],
+            ["1. First item with several descriptive words", "2. Second item with several descriptive words"],
+            ["E = mc²", "x = y + z"],
+            ["• First item with several descriptive words", "• Second item with several descriptive words"]
+        ]
+        for text in examples {
+            let result = try reconstruct(candidates(text))
+            XCTAssertTrue(result.elements.allSatisfy { $0.kind == .preservedContent })
+            XCTAssertEqual(result.elements.map(\.text).joined(separator: "\n"), result.page.text)
+            try assertExactMapping(result)
+        }
+    }
+
+    func testColumnTransitionAndInsetQuoteRemainBarriersInPassTwo() throws {
+        let columns = prose.enumerated().map { index, text in
+            candidate(text, index: index, lane: index < 3 ? "left" : "right")
+        }
+        let result = try reconstruct(columns)
+        XCTAssertEqual(result.elements.count, 2)
+        XCTAssertEqual(result.elements[1].leadingBoundary?.decision, .unresolved)
+        XCTAssertTrue(result.elements[1].leadingBoundary?.reasons.contains(.columnTransition) == true)
+        var inset = candidates(Array(prose.prefix(3)))
+        inset[1] = candidate(prose[1], index: 1, x: 0.22, width: 0.55)
+        let quote = try reconstruct(inset)
+        XCTAssertTrue(quote.elements.allSatisfy { $0.kind == .preservedContent })
+        XCTAssertEqual(quote.elements[1].leadingBoundary?.decision, .unresolved)
+    }
+
+    func testRepeatedUnicodeTextMapsEachOccurrenceUsingUTF16() throws {
+        let line = "Café 👩🏽‍💻 日本語 repeats with enough words for ordinary prose."
+        let result = try reconstruct(candidates([line, line, line]))
+        let element = try XCTUnwrap(result.elements.first)
+        XCTAssertEqual(element.kind, .paragraph)
+        XCTAssertEqual(element.sourceSpans.map { $0.sourceRange.location }, [0, line.utf16.count + 1, (line.utf16.count + 1) * 2])
+        XCTAssertEqual(element.sourceSpans.map { $0.outputRange.location }, [0, line.utf16.count + 1, (line.utf16.count + 1) * 2])
+        try assertExactMapping(result)
+        let repeatResult = try reconstruct(candidates([line, line, line]))
+        XCTAssertEqual(repeatResult.elements, result.elements)
+    }
+
+    func testCJKWrapsDoNotInsertSpacesButKoreanWordsKeepSpaces() throws {
+        let chinese = ["这是第一行中文正文包含足够文字", "这是第二行中文正文继续同一段落", "最后一行结束这个中文正文段落。"]
+        XCTAssertEqual(try reconstruct(candidates(chinese)).elements.map(\.text), [chinese.joined()])
+        let korean = ["첫 번째 문장은 여러 단어를 포함하는 일반적인 본문입니다.", "다음 문장은 같은 문단의 내용을 계속 설명합니다.", "마지막 문장은 문단의 내용을 자연스럽게 마무리합니다."]
+        XCTAssertEqual(try reconstruct(candidates(korean)).elements.map(\.text), [korean.joined(separator: " ")])
+    }
+
+    func testHardHyphenIsRetainedAndDiscretionaryHyphenHasExactAttribution() throws {
+        let hard = ["This ordinary paragraph describes a useful state-", "of-the-art design with enough words to continue naturally.", prose[2]]
+        let result = try reconstruct(candidates(hard))
+        XCTAssertEqual(result.elements.map(\.text), [hard[0] + hard[1] + " " + hard[2]])
+        try assertExactMapping(result)
+
+        // Explicitly supplied cleaned text can retain a discretionary hyphen.
+        // Test the semantic transformation independently of page-local cleanup.
+        let soft = ["This ordinary paragraph describes an impor\u{00AD}", "tant result with enough words to continue naturally.", prose[2]]
+        let page = makePage(0, soft.joined(separator: "\n"))
+        let evidence = PdfSemanticPageEvidence(lines: zip(PdfSemanticPageEvidence.textLines(page.text), candidates(soft)).map { line, candidate in
+            .init(range: line.range, physicalIndex: line.index, rect: candidate.rect,
+                fontSize: candidate.fontSize, role: candidate.role, lane: candidate.lane,
+                blockID: candidate.blockID, explicitBreakBefore: false)
+        })
+        let elements = PdfSemanticParagraphReconstructor.elements(page: page, evidence: evidence)
+        XCTAssertEqual(elements.map(\.text), [String(soft[0].dropLast()) + soft[1] + " " + soft[2]])
+        XCTAssertEqual(elements[0].sourceSpans[0].sourceRange.length, soft[0].utf16.count)
+        XCTAssertEqual(elements[0].sourceSpans[0].outputRange.length, soft[0].utf16.count - 1)
+        XCTAssertEqual(try elements[0].sourceSpans[0].sourceText(in: page), soft[0])
+    }
+
+    func testMissingGeometryOrCandidateMismatchPreservesWholePage() throws {
+        let lines = prose.map { PdfSemanticLineCandidate(text: $0) }
+        let result = try reconstruct(lines)
+        XCTAssertEqual(result.elements.map(\.kind), [.preservedContent])
+        XCTAssertEqual(result.elements.map(\.text), [result.page.text])
+        XCTAssertNil(PdfSemanticPageEvidence.capture(text: result.page.text, candidates: candidates(Array(prose.dropFirst())), cleanup: .minimal))
+        XCTAssertEqual(PdfSemanticParagraphReconstructor.elements(page: result.page, evidence: nil), result.page.elements)
+    }
+
+    func testPageCleanupMergedLinesDoNotInventOneLineGeometry() throws {
+        let lines = ["This is an ordinary paragraph containing an impor-", "tant result with enough words for a useful discussion.", prose[2]]
+        let cleaned = PdfTextCleaner.cleanPage(lines.joined(separator: "\n"), configuration: .audiobookDefault)
+        let evidence = try XCTUnwrap(PdfSemanticPageEvidence.capture(text: cleaned, candidates: candidates(lines), cleanup: .audiobookDefault))
+        XCTAssertEqual(evidence.lines.count, 2)
+        XCTAssertNil(evidence.lines[0].rect)
+        let page = makePage(0, cleaned)
+        let elements = PdfSemanticParagraphReconstructor.elements(page: page, evidence: evidence)
+        XCTAssertTrue(elements.allSatisfy { $0.kind == .preservedContent })
+        XCTAssertEqual(elements.map(\.text).joined(separator: "\n"), cleaned)
+    }
+
+    func testDocumentCleanupRebasesSourceSpansAfterHeaderAndPaginationRemoval() throws {
+        var evidenceByPage: [Int: PdfSemanticPageEvidence] = [:]
+        let pages = try (0..<4).map { index -> PdfPageContent in
+            let text = ["Running header"] + prose.map { "Page \(index) " + $0 } + ["\(index + 1)"]
+            let page = makePage(index, text.joined(separator: "\n"))
+            evidenceByPage[index] = try XCTUnwrap(PdfSemanticPageEvidence.capture(text: page.text, candidates: candidates(text), cleanup: .minimal))
+            return page
+        }
+        let cleaned = PdfDocumentTextCleaner.clean(pages, configuration: .audiobookDefault,
+            onPageTextChange: { page, removed, text in
+                evidenceByPage[page.pageIndex] = evidenceByPage[page.pageIndex]?.removingLines(removed, from: page.text, newText: text)
+            })
+        for page in cleaned.dropFirst() {
+            XCTAssertFalse(page.text.contains("Running header"))
+            let elements = PdfSemanticParagraphReconstructor.elements(page: page, evidence: evidenceByPage[page.pageIndex])
+            XCTAssertEqual(elements.map(\.kind), [.paragraph])
+            XCTAssertEqual(elements[0].sourceSpans[0].sourceRange.location, 0)
+            try assertExactMapping((page, elements))
+        }
+        XCTAssertTrue(cleaned.allSatisfy { !$0.text.hasSuffix("\n\($0.pageIndex + 1)") })
+    }
+
+    func testPublicNativeParserReconstructsParagraphsWithoutChangingLegacyText() throws {
+        let boxes = prose.enumerated().map { index, text in
+            TestLayoutTextBox("line\(index)", text: text, x: 0.12,
+                y: 0.12 + CGFloat(index) * 0.025 + (index >= 3 ? 0.04 : 0),
+                width: 0.78, height: 0.022, fontSize: 12)
+        }
+        let fixture = TestLayoutFixture(name: "semantic-prose", category: "simple", support: .supported,
+            pages: [.init(boxes: boxes)], expectedMarkerOrder: [], notes: "Same-page semantic paragraph recovery")
+        let data = try TestPDFBuilder.layoutPDF(fixture)
+        for mode in [PdfLayoutMode.auto, .always] {
+            let parser = PdfParser(configuration: .init(ocr: .init(mode: .never), layout: .init(mode: mode), cleanup: .minimal, extractCoverImage: false))
+            let book = try parser.parse(data: data)
+            XCTAssertEqual(book.pages[0].elements.map(\.kind), [.paragraph, .paragraph])
+            XCTAssertEqual(book.pages[0].elements.map(\.text), [prose.prefix(3).joined(separator: " "), prose.suffix(3).joined(separator: " ")])
+            XCTAssertEqual(book.chapters[0].elements, book.pages[0].elements)
+            XCTAssertEqual(book.chapters[0].plainText, book.pages[0].text)
+            XCTAssertTrue(book.allPlainText().contains("\n"))
+            try assertExactMapping((book.pages[0], book.pages[0].elements))
+            XCTAssertEqual(try parser.parse(data: data).semanticDocument, book.semanticDocument)
+        }
+        let legacy = try PdfParser(configuration: .init(ocr: .init(mode: .never), layout: .init(mode: .never), cleanup: .minimal, extractCoverImage: false)).parse(data: data)
+        XCTAssertEqual(legacy.pages[0].elements.map(\.kind), [.preservedContent])
+    }
+
+    func testPublicOCRParserPreservesSemanticsWhenNativeTextRetentionIsDisabled() async throws {
+        let observations = prose.enumerated().map { index, text in
+            PdfOCREngine.OCRObservation(text: text,
+                rect: CGRect(x: 0.12, y: 0.12 + CGFloat(index) * 0.025 + (index >= 3 ? 0.04 : 0), width: 0.75, height: 0.02),
+                confidence: 1, sourceOrder: index)
+        }
+        let source = prose.joined(separator: "\n")
+        let parser = PdfParser(ocrConfiguration: .init(mode: .always), cleanupConfiguration: .minimal,
+            extractCoverImage: false, retainNativeText: false,
+            ocrRecognizer: { _, _ in .init(text: source, confidence: 1, observations: observations) })
+        let book = try await parser.parseAsync(data: TestPDFBuilder.digitalPDF(pages: ["Tiny native text"]))
+        XCTAssertEqual(book.pages[0].nativeText, "")
+        XCTAssertEqual(book.pages[0].extractionSource, .ocr)
+        XCTAssertEqual(book.pages[0].elements.map(\.kind), [.paragraph, .paragraph])
+        XCTAssertEqual(book.semanticDocument.chapters[0].elements, book.pages[0].elements)
+        try assertExactMapping((book.pages[0], book.pages[0].elements))
+    }
+
+    func testDerivedSemanticsDoNotRedefineCanonicalPageEquality() throws {
+        let result = try reconstruct(candidates(Array(prose.prefix(3))))
+        let derived = PdfPageContent(pageIndex: 0, nativeText: result.page.nativeText, text: result.page.text,
+            extractionSource: .native, confidence: 1, elements: result.elements)
+        XCTAssertEqual(derived, result.page)
+        XCTAssertEqual(Set([derived, result.page]).count, 1)
+        XCTAssertNotEqual(derived.elements, result.page.elements)
+    }
+
+    func testPublicOCRCleanupMapsFinalPageTextAndKeepsPageTransitionsUnresolved() throws {
+        let body = prose
+        let parser = PdfParser(ocrConfiguration: .init(mode: .always), extractCoverImage: false,
+            retainNativeText: false, ocrRecognizer: { page, _ in
+                let index = page.document?.index(for: page) ?? 0
+                let texts = ["Running header"] + body.map { "Page \(index) " + $0 } + ["\(index + 1)"]
+                let observations = texts.enumerated().map { offset, text in
+                    let y: CGFloat = offset == 0 ? 0.03 : offset == 7 ? 0.95
+                        : 0.2 + CGFloat(offset - 1) * 0.025 + (offset >= 4 ? 0.04 : 0)
+                    return PdfOCREngine.OCRObservation(text: text,
+                        rect: CGRect(x: 0.12, y: y, width: 0.75, height: 0.02), confidence: 1, sourceOrder: offset)
+                }
+                return .init(text: texts.joined(separator: "\n"), confidence: 1, observations: observations)
+            })
+        let book = try parser.parse(data: TestPDFBuilder.digitalPDF(pages: ["", "", "", ""]))
+        for page in book.pages.dropFirst() {
+            XCTAssertEqual(page.nativeText, "")
+            XCTAssertFalse(page.text.contains("Running header"))
+            XCTAssertEqual(page.elements.map(\.kind), [.paragraph, .paragraph])
+            XCTAssertEqual(page.elements[0].sourceSpans[0].sourceRange.location, 0)
+            try assertExactMapping((page, page.elements))
+        }
+        let elements = book.semanticDocument.chapters.flatMap(\.elements)
+        for index in 1..<4 {
+            let first = try XCTUnwrap(elements.first { $0.sourcePageIndexes == [index] })
+            XCTAssertEqual(first.leadingBoundary?.decision, .unresolved)
+            XCTAssertTrue(first.leadingBoundary?.reasons.contains(.sourcePageBoundary) == true)
+        }
+    }
+
+    private func candidates(_ texts: [String], extraGap: CGFloat = 0) -> [PdfSemanticLineCandidate] {
+        texts.enumerated().map { index, text in candidate(text, index: index, extraGap: index >= 3 ? extraGap : 0) }
+    }
+
+    private func candidate(_ text: String, index: Int, x: CGFloat = 0.12, width: CGFloat = 0.75,
+                           step: CGFloat = 0.025, extraGap: CGFloat = 0, role: PdfLayoutRole = .body,
+                           lane: String = "source", block: Int = 0) -> PdfSemanticLineCandidate {
+        .init(text: text, rect: CGRect(x: x, y: 0.1 + CGFloat(index) * step + extraGap, width: width, height: 0.02),
+            fontSize: 12, role: role, lane: lane, blockID: block)
+    }
+
+    private func makePage(_ index: Int, _ text: String) -> PdfPageContent {
+        .init(pageIndex: index, nativeText: text, text: text, extractionSource: .native, confidence: 1)
+    }
+
+    private func reconstruct(_ candidates: [PdfSemanticLineCandidate], separator: String = "\n") throws
+        -> (page: PdfPageContent, elements: [PdfSemanticElement]) {
+        let text = PdfTextCleaner.cleanPage(candidates.map(\.text).joined(separator: separator), configuration: .minimal)
+        let page = makePage(0, text)
+        let evidence = try XCTUnwrap(PdfSemanticPageEvidence.capture(text: text, candidates: candidates, cleanup: .minimal))
+        return (page, PdfSemanticParagraphReconstructor.elements(page: page, evidence: evidence))
+    }
+
+    private func assertExactMapping(_ result: (page: PdfPageContent, elements: [PdfSemanticElement]),
+                                    file: StaticString = #filePath, line: UInt = #line) throws {
+        for element in result.elements {
+            for span in element.sourceSpans {
+                XCTAssertEqual(try span.sourceText(in: result.page), try span.outputRange.substring(in: element.text), file: file, line: line)
+            }
+        }
+    }
+}

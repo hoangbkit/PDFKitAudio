@@ -77,6 +77,7 @@ public enum PdfBoundaryReason: String, Codable, Hashable, Sendable {
     case sourcePageBoundary, columnTransition, missingOrEmptyPage
     case indentation, spacing, style, structuralBoundary, explicitParagraph
     case textualContinuation
+    case lineExtent
 }
 
 /// Describes the boundary immediately before an element in reading order.

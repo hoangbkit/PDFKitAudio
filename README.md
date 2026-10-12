@@ -216,19 +216,24 @@ Parsed output models are immutable and Sendable. Generated page, TOC, chapter, a
 
 `PdfChapter.htmlPreview` remains an escaped, immutable convenience representation derived during chapter construction. Canonical selected text and page provenance remain the source of truth.
 
-### Typed semantic output (issue #9, pass 1)
+### Typed semantic output (issue #9, passes 1–2)
 
 Swift apps can access `page.elements`, `chapter.elements`,
 `chapter.semanticContent`, and `book.semanticDocument` directly. The new value
 models are immutable, `Codable` and `Sendable`, and support typed content,
 continuation/new-paragraph/unresolved boundary decisions, and UTF-16 source spans.
 
-**Pass 1 introduces the API and conservative provenance projection. It does not
-yet fix paragraph detection.** Parser-produced elements currently contain one
-`preservedContent` value per retained nonempty source page, with unresolved
-boundaries. Physical wraps and existing text are preserved; no headings or
-paragraphs are guessed from page boundaries. Manually created legacy chapters
-preserve their text without fabricated page-level attribution.
+**Pass 2 adds same-page semantic paragraph recovery.** Compatible physical lines
+are joined using local spacing, margins and typography within an accepted reading
+lane. Layout block separators and inline emphasis alone do not split prose. Real
+paragraph spacing or repeated first-line indentation can establish a boundary;
+conflicting evidence remains `unresolved` with source line structure preserved.
+Clear typography can identify a heading at level 1. Unsupported regions and
+missing/mismatched geometry fall back to `preservedContent`.
+
+Page and column transitions remain unresolved in this pass. `.never` and manually
+created pages retain the conservative whole-page projection. Manually created
+legacy chapters preserve their text without fabricated page-level attribution.
 
 ```swift
 let document = book.semanticDocument
@@ -244,9 +249,11 @@ let restored = try JSONDecoder().decode(PdfSemanticDocument.self, from: saved)
 
 Existing selected page text, `plainText`, `htmlPreview`, `allPlainText(separator:)`,
 chapter identities/navigation, and TTS helpers retain their current behavior.
-Paragraph reconstruction, text/Markdown/HTML conversion options and the rich
-demo are subsequent passes. See [the semantic API contract](docs/SEMANTIC_OUTPUT.md)
-for the models, range semantics, persistence and pass boundaries.
+Cross-page/column continuity, text/Markdown/HTML conversion options and the rich
+demo are subsequent passes. Compare `page.elements` separately when assessing
+semantic differences: page equality/hash retain the canonical text/provenance
+contract. See [the semantic API contract](docs/SEMANTIC_OUTPUT.md) for mapping,
+limitations, persistence and pass boundaries.
 
 ## Chapters and navigation
 

@@ -1,7 +1,7 @@
 import Foundation
 
-/// Compatibility projection only. A layout/page boundary is not yet evidence
-/// of a semantic paragraph; do not fabricate role or continuation decisions.
+/// Collects reconstructed same-page content or the conservative legacy
+/// projection. Page transitions remain unresolved until continuity is supported.
 enum PdfSemanticContentBuilder {
     static func elements(from pages: [PdfPageContent]) -> [PdfSemanticElement] {
         var elements: [PdfSemanticElement] = []
@@ -18,8 +18,20 @@ enum PdfSemanticContentBuilder {
                     reasons.append(.missingOrEmptyPage)
                 }
             }
-            elements.append(preserved(text: page.text, page: page,
-                boundary: .init(decision: .unresolved, reasons: reasons)))
+            if let reconstructed = page.reconstructedElements {
+                for (index, element) in reconstructed.enumerated() {
+                    if index == 0, previousPageIndex != nil {
+                        elements.append(try! PdfSemanticElement(id: element.id, content: element.content,
+                            sourceSpans: element.sourceSpans,
+                            leadingBoundary: .init(decision: .unresolved, reasons: reasons)))
+                    } else {
+                        elements.append(element)
+                    }
+                }
+            } else {
+                elements.append(preserved(text: page.text, page: page,
+                    boundary: .init(decision: .unresolved, reasons: reasons)))
+            }
             previousPageIndex = page.pageIndex
         }
         return elements
