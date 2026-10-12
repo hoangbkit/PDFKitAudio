@@ -80,6 +80,7 @@ model dependencies or extra package OCR are introduced.
 
 | Sample | What to inspect |
 | --- | --- |
+| Wide Chapter Heading | A nearly full-width chapter title above original prose; compare heading classification and flowing body text with Source. |
 | Wraps & Paragraphs | Physical wraps, genuine spacing/indent boundaries, and inline emphasized words within a paragraph. |
 | Across Two Pages | Prose near a page bottom and the next page top; inspect the actual join or abstention and contributing spans. |
 | Two Columns | Accepted column order and supported continuity. Try Layout Always and inspect reasons. |

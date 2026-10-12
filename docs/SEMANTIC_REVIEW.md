@@ -3,8 +3,8 @@
 Implementation and static review for issue [#9](https://github.com/hoangbkit/PDFKitAudio/issues/9)
 are recorded in [PR #10](https://github.com/hoangbkit/PDFKitAudio/pull/10). Review
 fixes, regression/evaluation cases and measurement harnesses are implemented.
-**Apple builds now compile; the first package run exposed failures and the fixes
-await a rerun. Hosted demo tests, UI/device checks, corpus accuracy and opt-in
+**The prior CI fixes passed Fast CI and the Full CI matrix at `38f4a16`.
+The new wide-heading/prose-normalization follow-up awaits an Apple rerun. Hosted demo tests, UI/device checks, corpus accuracy and opt-in
 resource measurements remain pending.** This review does not close #9 or establish
 release readiness.
 
@@ -76,6 +76,42 @@ No canonical/geometry quality threshold or resource gate is relaxed.
 The follow-up passes local syntax/whitespace checks. **It has not yet been run on
 Apple CI; the failed suite is not reported as green.** No workflow was dispatched
 or rerun by the assistant.
+
+### Wide chapter heading and prose follow-up
+
+[Fast CI](https://github.com/hoangbkit/PDFKitAudio/actions/runs/38224566897),
+[Full CI](https://github.com/hoangbkit/PDFKitAudio/actions/runs/38225141949) and
+[Demo Release](https://github.com/hoangbkit/PDFKitAudio/actions/runs/38225170223)
+passed at `38f4a16bc285ac8359b6dfb2c3d02688ff175e01`. Full CI passed package tests
+and macOS demo builds on macOS 15 Intel, macOS 15 Apple Silicon and macOS 26
+Apple Silicon, plus the iOS Simulator build on macOS 26. These are prior-head
+results; hosted demo tests and the new follow-up have not run.
+
+The user supplied screenshots of a wide chapter heading and ordinary body prose
+being classified as preserved content. They show the outcome, not the extracted
+PDF geometry; the actual book/page PDF has not been supplied or reproduced.
+Code inspection found and corrected two general mechanisms matching this result:
+
+- Wide headings may use independent typography, a clear gap and three adjacent
+  aligned body lines, even without an upstream heading label. Sparse contexts,
+  inline emphasis and unseparated large text do not gain this classification.
+  Heading/body typography transitions no longer contribute body-spacing samples.
+- An uncertain leading/trailing boundary can retain the preserved-content kind
+  without undoing supported internal prose wraps. Source ranges remain per-line;
+  unsupported structures retain their exact source layout. Unknown boundaries
+  remain unknown and no paragraphs are joined across them.
+
+Five regression methods cover wide native/OCR geometry, negative sparse/dense
+cases, unresolved outer edges, a public native justified paragraph in Auto/Always
+with text/Markdown/HTML and provenance checks, and the public injected OCR path.
+The previous conflicting-gap test still requires two preserved fragments and an
+unresolved boundary, while now requiring normalized internal wraps. The demo adds
+an original **Wide Chapter Heading** sample for manual comparison.
+
+Local syntax/whitespace checks and the existing independent export-contract check
+pass. **This follow-up needs Apple execution and verification against the user's
+PDF before claiming that the screenshot's exact case is resolved.** No workflow
+was dispatched or rerun by the assistant.
 
 ### Independent rendering contracts
 

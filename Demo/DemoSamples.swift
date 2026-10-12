@@ -6,6 +6,7 @@ import PDFKitAudio
 enum DemoSample: String, CaseIterable, Identifiable {
     case bundled = "Bundled PDF"
     case paragraphs = "Wraps & Paragraphs"
+    case chapterOpening = "Wide Chapter Heading"
     case pages = "Across Two Pages"
     case columns = "Two Columns"
     case structures = "Lists & Uncertain Content"
@@ -16,6 +17,7 @@ enum DemoSample: String, CaseIterable, Identifiable {
         switch self {
         case .bundled: return "The existing sample, parsed using the current OCR and layout settings."
         case .paragraphs: return "Original PDF with physical wraps, inline font changes, paragraph spacing and indentation. Inspect actual decisions and compare Page Text with Read."
+        case .chapterOpening: return "Original wide chapter title above ordinary prose. Compare Source with Read: the title should be a heading and the physical body wraps should form one paragraph."
         case .pages: return "Original two-page PDF with prose near the first page bottom and the next page top. Inspect whether the parser supports the join, and all contributing pages."
         case .columns: return "Original two-column PDF. Try Layout Always and inspect accepted order and continuation reasons; a column transition is not automatically a supported join."
         case .structures: return "Original PDF with a list, code-like lines and a small text table. Uncertain content should remain visible; these examples do not imply confident role detection."
@@ -52,6 +54,13 @@ enum DemoSamples {
 
     private static func lines(for sample: DemoSample) -> [[Line]] {
         switch sample {
+        case .chapterOpening:
+            return [[Line(text: "Chapter 2. Understanding Reliable Document Structure", x: 48, top: 50, size: 20)]
+                + body(["As software grows, a team gains more choices about how to organize its work.",
+                        "Those choices should be described in a way that preserves the author's meaning.",
+                        "An ordinary paragraph can contain several sentences without changing its structure.",
+                        "Each physical line follows the same margin and the same familiar reading rhythm.",
+                        "The final line may be shorter because it finishes the thought."], top: 150, x: 48, size: 12)]
         case .paragraphs:
             return [[
                 Line(text: "Physical wraps, logical paragraphs", x: 48, top: 50, size: 22),

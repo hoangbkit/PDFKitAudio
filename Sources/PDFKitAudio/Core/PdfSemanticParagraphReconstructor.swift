@@ -48,7 +48,9 @@ enum PdfSemanticParagraphReconstructor {
                 sizeChange = rect.height >= profile.height * 1.40
             }
             return sizeChange && texts[index].count <= 100
-                && (rect.width < profile.width * 0.85 || lines[index].role == .heading)
+                && (rect.width < profile.width * 0.85 || lines[index].role == .heading
+                    || hasSeparatedBodyRun(beside: index, lines: lines, texts: texts,
+                        profile: profile, repeatedMarkers: repeatedMarkers))
                 && !looksLikeCode(texts[index])
         })
 
@@ -110,7 +112,10 @@ enum PdfSemanticParagraphReconstructor {
 
         do {
             let elements = try groups.map { group in
-                if group.preserved {
+                // An uncertain outer boundary withdraws the complete-paragraph
+                // claim. It does not undo independently supported internal wraps.
+                // Groups containing unsupported lines still retain source layout.
+                if group.preserved && !group.indexes.allSatisfy(body) {
                     let first = lines[group.indexes[0]].range
                     let last = lines[group.indexes.last!].range
                     let range = try PdfTextRange(location: first.location, length: last.upperBound - first.location)
@@ -161,7 +166,8 @@ enum PdfSemanticParagraphReconstructor {
                     outputOffset += length
                 }
                 let content: PdfSemanticContent = group.heading
-                    ? .heading(level: 1, text: value) : .paragraph(text: value)
+                    ? .heading(level: 1, text: value)
+                    : group.preserved ? .preservedContent(text: value) : .paragraph(text: value)
                 return try PdfSemanticElement(content: content, sourceSpans: spans,
                     leadingBoundary: group.boundary, continuations: continuations)
             }
@@ -177,6 +183,51 @@ enum PdfSemanticParagraphReconstructor {
             // A metadata mismatch cannot drop source text or crash a PDF import.
             return fallback()
         }
+    }
+
+    /// A wide title needs independent ordinary prose and spatial separation,
+    /// in addition to the size/height contrast checked by the caller. Three
+    /// adjacent body lines establish two spacing samples without the title gap.
+    private static func hasSeparatedBodyRun(beside index: Int,
+                                           lines: [PdfSemanticPageEvidence.Line], texts: [String],
+                                           profile: Profile, repeatedMarkers: Set<Int>) -> Bool {
+        guard profile.supportsProse, profile.height > 0, let title = lines[index].rect else { return false }
+        switch lines[index].role {
+        case .body, .unknown, .heading: break
+        default: return false
+        }
+        for following in [true, false] {
+            let indexes = following ? Array((index + 1)..<min(lines.count, index + 4))
+                : Array(max(0, index - 3)..<index)
+            guard indexes.count == 3 else { continue }
+            let lane = lines[indexes[0]].lane
+            let ordinary = indexes.allSatisfy { candidate in
+                guard lines[candidate].lane == lane, valid(lines[candidate].rect),
+                      !repeatedMarkers.contains(candidate), !hasBullet(texts[candidate]),
+                      !looksLikeCode(texts[candidate]), !looksLikeFormula(texts[candidate]),
+                      let rect = lines[candidate].rect,
+                      rect.height >= profile.height * 0.8, rect.height <= profile.height * 1.25 else { return false }
+                if let size = lines[candidate].fontSize, let body = profile.fontSize,
+                   min(size, body) <= 0 || max(size, body) / min(size, body) > 1.15 { return false }
+                switch lines[candidate].role {
+                case .body, .unknown, .heading: return true
+                default: return false
+                }
+            }
+            guard ordinary else { continue }
+            let rects = indexes.map { lines[$0].rect! }
+            guard coherent(rects[0], rects[1]), coherent(rects[1], rects[2]) else { continue }
+            let firstStep = rects[1].minY - rects[0].minY
+            let secondStep = rects[2].minY - rects[1].minY
+            let edges = rects.map { profile.direction == .rightToLeft ? -$0.maxX : $0.minX }
+            guard max(firstStep, secondStep) <= min(firstStep, secondStep) * 1.18,
+                  edges.max()! - edges.min()! <= max(profile.height * 0.5, profile.width * 0.035) else { continue }
+            let nearest = following ? rects[0] : rects[2]
+            let gap = following ? nearest.minY - title.maxY : title.minY - nearest.maxY
+            let overlap = min(title.maxX, nearest.maxX) - max(title.minX, nearest.minX)
+            if gap >= profile.height * 0.75, overlap >= min(title.width, nearest.width) * 0.5 { return true }
+        }
+        return false
     }
 
     private static func profile(lines: [PdfSemanticPageEvidence.Line], texts: [String], indexes: [Int]) -> Profile {
@@ -197,14 +248,23 @@ enum PdfSemanticParagraphReconstructor {
         let margin = dominant(edges, tolerance: tolerance)
         let widths = eligible.compactMap { lines[$0].rect?.width }.sorted()
         let width = widths.isEmpty ? 0 : widths[min(widths.count - 1, widths.count * 4 / 5)]
+        func ordinaryTypography(_ index: Int) -> Bool {
+            if let size = lines[index].fontSize, let font {
+                return min(size, font) > 0 && max(size, font) / min(size, font) < 1.28
+            }
+            guard let rect = lines[index].rect else { return false }
+            return rect.height >= height * 0.8 && rect.height <= height * 1.25
+        }
         var steps: [CGFloat] = []
         for (left, right) in zip(eligible, eligible.dropFirst()) where right == left + 1 {
             if let a = lines[left].rect, let b = lines[right].rect,
+               ordinaryTypography(left), ordinaryTypography(right),
                coherent(a, b), lines[left].lane == lines[right].lane {
                 steps.append(b.minY - a.minY)
             }
         }
-        // Two lines do not provide an independent spacing baseline.
+        // Title-to-body spacing cannot supply a missing prose spacing sample.
+        // Two ordinary body lines do not provide an independent baseline.
         let step = steps.count >= 2 ? median(steps) : nil
         let supports = eligible.count >= 2 && eligible.contains { index in
             texts[index].split(whereSeparator: \.isWhitespace).count >= 5

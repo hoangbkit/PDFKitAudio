@@ -69,10 +69,15 @@ an independently learned spacing step remain preserved/unresolved. A period, cap
 heading hint, bold run or block boundary alone does not create a paragraph.
 Native semantic font sizes are weighted by non-whitespace run length, separately
 from legacy layout style hints. Typographic headings are currently level 1;
-heading hierarchy is not inferred.
+heading hierarchy is not inferred. Wide headings can use clear spatial separation
+from three adjacent ordinary body lines, together with larger type/height; a
+heading-to-body gap cannot supply a missing body-spacing sample.
 
 Conflicting evidence, inset content, unvalidated lane changes and unsupported structural roles
-remain preserved content. Code/list/formula cues and short verse are conservative
+remain preserved content. Uncertainty at an outer boundary does not undo supported
+wrap normalization inside an all-prose fragment; its kind stays preserved until
+paragraph completeness is established. Unsupported structures retain source line
+breaks. Code/list/formula cues and short verse are conservative
 barriers, not comprehensive genre recognition. Long verse, sparse pages, unusual
 typography, rotated native fast-path pages and ambiguous layouts may remain
 unresolved or require further evaluation. Recovery is heuristic; no PDF can

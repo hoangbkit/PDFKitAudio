@@ -16,7 +16,7 @@ final class DemoTests: XCTestCase {
     }
 
     func testOriginalPDFSamplesHaveUsableNativeTextAndExpectedPageCounts() throws {
-        let counts: [(DemoSample, Int)] = [(.paragraphs, 1), (.pages, 2), (.columns, 1), (.structures, 1), (.sections, 27)]
+        let counts: [(DemoSample, Int)] = [(.paragraphs, 1), (.chapterOpening, 1), (.pages, 2), (.columns, 1), (.structures, 1), (.sections, 27)]
         for (sample, count) in counts {
             let document = try XCTUnwrap(PDFDocument(url: DemoSamples.url(for: sample)))
             XCTAssertEqual(document.pageCount, count, sample.rawValue)
