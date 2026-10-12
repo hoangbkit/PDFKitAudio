@@ -1,4 +1,4 @@
-# Semantic output — passes 1–5
+# Semantic output — passes 1–6
 
 Issue [#9](https://github.com/hoangbkit/PDFKitAudio/issues/9) adds document structure
 for Swift apps that display extracted content and handle their own TTS chunking.
@@ -6,7 +6,9 @@ Pass 1 establishes models and compatible accessors. Pass 2 reconstructs supporte
 same-page prose. Pass 3 adds supported page/column joins and synthetic-section
 ownership. Pass 4 adds shared configurable conversion and adopts it for parser
 chapter text/previews. Pass 5 adds the shared rich demo with source inspection and
-configurable exports. Speech segmentation remains app-owned.
+configurable exports. Pass 6 reviews correctness/resource use and adds targeted
+fixes and evaluation/measurement harnesses. Apple execution and device validation
+remain pending; see [the review](SEMANTIC_REVIEW.md). Speech segmentation remains app-owned.
 
 ## Swift API
 
@@ -61,7 +63,8 @@ reading lane. Ordinary physical wraps are joined with spaces (or script/word-wra
 appropriate joins). Paragraph gaps use the local baseline and sentence completion;
 more modest gaps also require a short completed line and a margin return. Repeated
 first-line indentation can establish paragraphs without terminal punctuation.
-Uniform double spacing remains a wrap pattern. A period, capital letter, legacy
+Uniform double spacing remains a wrap pattern. Two plausible prose lines without
+an independently learned spacing step remain preserved/unresolved. A period, capital letter, legacy
 heading hint, bold run or block boundary alone does not create a paragraph.
 Native semantic font sizes are weighted by non-whitespace run length, separately
 from legacy layout style hints. Typographic headings are currently level 1;
@@ -200,8 +203,9 @@ It cannot restore text already removed by extraction/cleanup.
 | Caption/footnote/running matter | Text without generated labels | Escaped literal text | Caption `p`, footnote `aside`, running-matter `div` |
 | Preserved content | Text with source line structure | Fenced `text` | `pre.preserved-content`, with available boundary metadata |
 
-Plain text uses a single newline at unresolved/preserved fragment boundaries,
-not a guessed blank-line paragraph break. Explicit structural boundaries use blank
+Plain text uses a single newline at unresolved/preserved fragment boundaries.
+Supplied explicit source-blank-line evidence retains a blank line without claiming
+a complete paragraph. Explicit structural boundaries use blank
 lines, and distinct typed paragraphs always remain separate, including after filters
 remove intervening content. Confirmed relationships between separate non-paragraph
 structures can use a single newline; they are never concatenated into a new element.
@@ -221,13 +225,16 @@ or chapters.
 Markdown escapes literal markup, HTML/entity introducers and line-start block
 markers. Leading indentation in ordinary text uses numeric entities to avoid
 accidentally creating a code block. Explicit ordinary-text breaks use generated
-`<br>` tags; heading breaks stay on one ATX source line. Markdown line endings are
+inline `<br>` tags without inserted physical source-line breaks, preventing
+accidental setext headings or HTML blocks. Markdown line endings are
 LF. Code/text fences exceed the longest source backtick run. Language hints must be
 1–64 ASCII letters/digits or `_+.-`; invalid hints are omitted. Fences necessarily
 add the separating line ending before their closing delimiter.
 
 HTML escapes source text, titles, IDs and marker text. Ordinary text breaks use
-`br`; preformatted content retains its literal whitespace. Nonempty chapters use
+`br`; preformatted content retains its whitespace under HTML's CR/LF normalization.
+A leading line ending after `pre` is protected by an optional authoring newline.
+Nonempty chapters use
 `section` containers with escaped chapter IDs. The optional static CSS is scoped
 to `.pdfkit-audio`; there are no scripts, network assets or caller CSS interpolation.
 Full-document mode provides a UTF-8 document shell and escaped head title. With an
@@ -300,13 +307,14 @@ Earlier version-1 records without `continuations` decode with an empty array.
 Codable stores this document projection, not `PdfBook`, page images or PDFKit
 objects. Retain the source PDF/page text separately when source lookups are needed.
 
-## Remaining implementation passes
+## Pass status
 
 1. **Implemented:** types, spans, boundary decisions, persistence and compatibility.
 2. **Implemented:** same-page paragraph recovery, local typography and inline-emphasis safeguards.
 3. **Implemented:** supported cross-page/column continuity, cleanup-aware mapping and synthetic sections.
 4. **Implemented:** shared text/Markdown/HTML conversion, filters/title options and parser chapter integration.
 5. **Implemented:** rich shared macOS/iOS demo with source inspection and conversion previews.
-6. End-to-end correctness, compatibility and resource review.
+6. **Review fixes/harnesses implemented; execution pending:** end-to-end correctness,
+   compatibility and resource review. See [the review and validation status](SEMANTIC_REVIEW.md).
 
 The app continues to choose all TTS chunks independently.

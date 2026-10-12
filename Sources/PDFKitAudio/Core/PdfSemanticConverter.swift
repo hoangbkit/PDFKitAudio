@@ -134,7 +134,11 @@ enum PdfSemanticConverter {
         if a.kind == .paragraph && b.kind == .paragraph { return "\n\n" }
         switch b.leadingBoundary?.decision {
         case .newParagraph: return "\n\n"
-        case .unresolved, .continues: return "\n"
+        case .unresolved:
+            // A supplied source blank line survives even when its semantic
+            // significance is unresolved. This does not reclassify the element.
+            return b.leadingBoundary?.reasons.contains(.explicitParagraph) == true ? "\n\n" : "\n"
+        case .continues: return "\n"
         case nil: break
         }
         return a.kind == .preservedContent || b.kind == .preservedContent ? "\n" : "\n\n"
@@ -217,7 +221,12 @@ enum PdfSemanticConverter {
                 return "<pre\(boundary)><code\(hint)>\(escapeHTML(value))</code></pre>"
             case .poetry, .table, .formula, .preservedContent:
                 let name = element.kind == .preservedContent ? "preserved-content" : element.kind.rawValue
-                return "<pre class=\"\(name)\"\(boundary)>\(escapeHTML(element.text))</pre>"
+                // HTML ignores one newline immediately after a <pre> start tag.
+                // Supply that optional authoring newline only when payload starts
+                // with a line ending, preserving its first intentional break.
+                let first = element.text.utf8.first
+                let prefix = first == 10 || first == 13 ? "\n" : ""
+                return "<pre class=\"\(name)\"\(boundary)>\(prefix)\(escapeHTML(element.text))</pre>"
             case .footnote: return "<aside class=\"footnote\"\(boundary)>\(text())</aside>"
             case .caption: return "<p class=\"caption\"\(boundary)>\(text())</p>"
             case .pageHeader: return "<div class=\"page-header\"\(boundary)>\(text())</div>"
@@ -269,11 +278,14 @@ enum PdfSemanticConverter {
                 escaped.append(character)
             }
             return escaped
-        }.joined(separator: "<br>\n")
+        // Keep breaks inline: a standalone <br> at a paragraph's start can
+        // become a CommonMark HTML block, disabling subsequent literal escapes.
+        // One physical Markdown line also cannot acquire a setext underline.
+        }.joined(separator: "<br>")
     }
 
     private static func markdownHeadingText(_ text: String) -> String {
-        markdownText(text).replacingOccurrences(of: "<br>\n", with: "<br>")
+        markdownText(text)
     }
 
     private static func normalizedLineEndings(_ text: String) -> String {

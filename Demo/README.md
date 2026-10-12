@@ -114,17 +114,20 @@ zero-length output intervals can represent removed characters.
 ## Demo checks
 
 Both generated schemes include a hosted unit-test target using `Tests/DemoTests.swift`.
-Use Product → Test in Xcode for the chosen macOS or iOS scheme. The eight cases
+Use Product → Test in Xcode for the chosen macOS or iOS scheme. The eleven cases
 cover native fixture usability/page counts, manual-gallery provenance, exact
 public converter parity, rapid option replacement, empty filters, document scope,
-import cancellation/replacement and inspector attribution. Existing manual CI
+import cancellation/replacement, inspector attribution, queued PDF scroll races
+and native/Vision parser-to-export parity. Each preview owns its source access
+lease independently of a replaced import. Existing manual CI
 build workflows remain unchanged and are not dispatched automatically.
 
 Before considering the demo validated, run it on macOS and iPhone/iPad and check
 import/cancel/reparse, chapter/outline selection, all contributing page buttons,
 PDF/page-text synchronization, options, exact copy/export and HTML preview. This
 Linux editing environment cannot compile, run or visually inspect Apple UI; those
-checks remain part of pass 6.
+checks remain pending release validation. See [the pass-6 review](../docs/SEMANTIC_REVIEW.md)
+for findings, execution status and opt-in measurements.
 
 ## Demo Release
 

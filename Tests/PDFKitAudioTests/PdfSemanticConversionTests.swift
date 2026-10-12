@@ -146,7 +146,7 @@ final class PdfSemanticConversionTests: XCTestCase {
     func testListItemLineBreaksAndIndentationRemainInsideTheItem() throws {
         let value = try chapter([PdfSemanticElement(content: .listItem(marker: nil, text: "One\n  Two"))])
         XCTAssertEqual(value.toPlainText(), "• One\n  Two")
-        XCTAssertEqual(value.toMarkdown(), "- One<br>\n  &#32;&#32;Two")
+        XCTAssertEqual(value.toMarkdown(), "- One<br>&#32;&#32;Two")
         XCTAssertEqual(value.toHTML(), section("<ul>\n<li>One<br>\n  Two</li>\n</ul>"))
     }
 
@@ -154,7 +154,7 @@ final class PdfSemanticConversionTests: XCTestCase {
         let source = "1. item\n    # title\n- bullet\n> quote\n<hr>\n&copy;\n**bold** [link](url) ~strike~ |cell|"
         let value = try chapter([PdfSemanticElement(content: .paragraph(text: source))])
         XCTAssertEqual(value.toPlainText(), source)
-        XCTAssertEqual(value.toMarkdown(), "1\\. item<br>\n&#32;&#32;&#32;&#32;\\# title<br>\n\\- bullet<br>\n\\> quote<br>\n\\<hr\\><br>\n\\&copy;<br>\n\\*\\*bold\\*\\* \\[link\\](url) \\~strike\\~ \\|cell\\|")
+        XCTAssertEqual(value.toMarkdown(), "1\\. item<br>&#32;&#32;&#32;&#32;\\# title<br>\\- bullet<br>\\> quote<br>\\<hr\\><br>\\&copy;<br>\\*\\*bold\\*\\* \\[link\\](url) \\~strike\\~ \\|cell\\|")
     }
 
     func testCodeFencesCannotBeClosedBySourceAndLanguageHintsAreStrict() throws {
@@ -183,7 +183,7 @@ final class PdfSemanticConversionTests: XCTestCase {
         let value = try chapter([PdfSemanticElement(content: .heading(level: 9, text: "Title\nContinued")),
                                  PdfSemanticElement(content: .paragraph(text: "A\r\nB\rC"))])
         XCTAssertEqual(value.toPlainText(), "Title\nContinued\n\nA\r\nB\rC")
-        XCTAssertEqual(value.toMarkdown(), "###### Title<br>Continued\n\nA<br>\nB<br>\nC")
+        XCTAssertEqual(value.toMarkdown(), "###### Title<br>Continued\n\nA<br>B<br>C")
         XCTAssertEqual(value.toHTML(), section("<h6 data-heading-level=\"9\">Title<br>\nContinued</h6>\n<p>A<br>\nB<br>\nC</p>"))
     }
 

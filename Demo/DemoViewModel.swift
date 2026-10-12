@@ -284,6 +284,7 @@ final class DemoViewModel: ObservableObject {
         conversionGeneration = generation
         generatedOutput = "" // Never copy/export a stale preview during conversion.
         guard let book else { isConverting = false; return }
+        let bookIdentity = ObjectIdentifier(book)
         let outputTitle = scope == .chapter ? selectedChapter?.title ?? title : title
         let document = PdfSemanticDocument(title: outputTitle, chapters: scopedChapters.map(\.semanticContent))
         let options = conversionOptions
@@ -296,7 +297,8 @@ final class DemoViewModel: ObservableObject {
                 try await Task.sleep(nanoseconds: 150_000_000)
                 let output = try await converter.convert(document, format: format, options: options)
                 try Task.checkCancellation()
-                guard let self, self.conversionGeneration == generation, self.book === book else { return }
+                guard let self, self.conversionGeneration == generation,
+                      self.book.map({ ObjectIdentifier($0) }) == bookIdentity else { return }
                 self.generatedOutput = output
                 self.isConverting = false
             } catch is CancellationError {
@@ -365,7 +367,7 @@ private actor DemoConversionWorker {
 
 /// URL security-scope operations are thread safe. The lease is immutable and can
 /// be retained by an asynchronous parser independently of the current UI source.
-private final class DemoSourceAccess: @unchecked Sendable {
+final class DemoSourceAccess: @unchecked Sendable {
     private let url: URL
     private let acquired: Bool
     init(url: URL) { self.url = url; acquired = url.startAccessingSecurityScopedResource() }

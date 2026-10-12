@@ -36,7 +36,13 @@ public struct PdfTextRange: Hashable, Codable, Sendable {
     }
 
     func stringRange(in text: String) throws -> Range<String.Index> {
-        guard upperBound <= text.utf16.count else {
+        try stringRange(in: text, utf16Count: text.utf16.count)
+    }
+
+    /// Internal bulk validation reuses a length measured from this exact String.
+    /// Foundation still validates each endpoint's Unicode boundary.
+    func stringRange(in text: String, utf16Count: Int) throws -> Range<String.Index> {
+        guard upperBound <= utf16Count else {
             throw PdfSemanticError.rangeOutOfBounds
         }
         guard let range = Range(nsRange, in: text) else {

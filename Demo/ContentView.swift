@@ -287,7 +287,7 @@ struct ContentView: View {
                     case .selectedText:
                         sourceText(page)
                     case .nativeText:
-                        rawText(page.nativeText ?? "Raw native text was not retained.",
+                        rawText(page.nativeText.isEmpty ? "Raw native text is empty (or retention was disabled)." : page.nativeText,
                                 note: "Raw PDFKit text before source selection and document cleanup. It can differ from the selected OCR/layout text.")
                     }
                 } else {

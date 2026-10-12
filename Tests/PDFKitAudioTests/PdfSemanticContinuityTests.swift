@@ -76,9 +76,14 @@ final class PdfSemanticContinuityTests: XCTestCase {
         let left = try page(0, outgoing, y: 0.74)
         let alternatives = try [page(1, incoming, font: 18), page(1, Array(incoming.prefix(2))),
                                 page(1, incoming, allowsContinuity: false)]
-        for right in alternatives {
+        for (index, right) in alternatives.enumerated() {
             let elements = PdfSemanticContentBuilder.elements(from: [left, right])
-            XCTAssertEqual(elements.map(\.kind), [.preservedContent, .preservedContent])
+            XCTAssertEqual(elements.map(\.kind), Array(repeating: .preservedContent, count: index == 1 ? 3 : 2))
+            if index == 1 {
+                // Sparse incoming physical lines are not normalized into a
+                // complete paragraph without an independent spacing profile.
+                XCTAssertEqual(elements.dropFirst().map(\.text), Array(incoming.prefix(2)))
+            }
             XCTAssertEqual(elements[1].leadingBoundary?.decision, .unresolved)
             try assertAttribution(elements, pages: [left, right])
         }

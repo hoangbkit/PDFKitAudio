@@ -90,7 +90,9 @@ enum PdfSemanticParagraphReconstructor {
                 decision = .init(decision: .continues, reasons: [.insufficientEvidence])
             } else {
                 decision = .init(decision: .unresolved,
-                    reasons: sameLane ? [.insufficientEvidence] : [.columnTransition, .insufficientEvidence])
+                    reasons: sameLane
+                        ? (lines[index].explicitBreakBefore ? [.explicitParagraph, .insufficientEvidence] : [.insufficientEvidence])
+                        : [.columnTransition, .insufficientEvidence])
             }
 
             if decision.decision == .continues {
@@ -138,18 +140,25 @@ enum PdfSemanticParagraphReconstructor {
                     }
                 }
                 var value = ""
+                var outputOffset = 0
                 var spans: [PdfSourceSpan] = []
                 var continuations: [PdfSemanticContinuation] = []
                 for (position, index) in group.indexes.enumerated() {
-                    if position > 0, !discretionaryJoins.contains(position) { value += PdfSemanticTextJoiner.separator(value, pieces[position]) }
-                    if let reasons = columnJoins[index] {
-                        continuations.append(try PdfSemanticContinuation(outputOffset: value.utf16.count, reasons: reasons))
+                    if position > 0, !discretionaryJoins.contains(position) {
+                        let separator = PdfSemanticTextJoiner.separator(value, pieces[position])
+                        value += separator
+                        outputOffset += separator.utf16.count
                     }
-                    let output = try PdfTextRange(location: value.utf16.count, length: pieces[position].utf16.count)
+                    if let reasons = columnJoins[index] {
+                        continuations.append(try PdfSemanticContinuation(outputOffset: outputOffset, reasons: reasons))
+                    }
+                    let length = pieces[position].utf16.count
+                    let output = try PdfTextRange(location: outputOffset, length: length)
                     spans.append(try PdfSourceSpan(pageIndex: page.pageIndex,
                         sourceRange: lines[index].range, outputRange: output,
                         extractionSource: page.extractionSource))
                     value += pieces[position]
+                    outputOffset += length
                 }
                 let content: PdfSemanticContent = group.heading
                     ? .heading(level: 1, text: value) : .paragraph(text: value)
@@ -264,9 +273,14 @@ enum PdfSemanticParagraphReconstructor {
         guard coherent(a, b) else {
             return .init(decision: .unresolved, reasons: [.insufficientEvidence])
         }
+        guard let typical = profile.step else {
+            // Two plausible prose lines cannot establish their own normal
+            // spacing. Keep the source break instead of guessing a paragraph.
+            return .init(decision: .unresolved, reasons: lines[current].explicitBreakBefore
+                ? [.explicitParagraph, .insufficientEvidence] : [.insufficientEvidence])
+        }
         let hyphen = lines[previous].trailingDiscretionaryHyphen || continuationHyphen(texts[previous])
         let step = b.minY - a.minY
-        let gap = b.minY - a.maxY
         var reasons: [PdfBoundaryReason] = [.physicalLineWrap]
         if lines[previous].blockID != lines[current].blockID { reasons.append(.layoutBlockBoundary) }
         if profile.indents.contains(current) {
@@ -279,15 +293,14 @@ enum PdfSemanticParagraphReconstructor {
            !profile.indents.contains(previous) {
             return .init(decision: .unresolved, reasons: [.indentation, .insufficientEvidence])
         }
-        let strongGap = profile.step.map { step > $0 * 1.5 && step - $0 > profile.height * 0.5 } ?? false
+        let strongGap = step > typical * 1.5 && step - typical > profile.height * 0.5
         if strongGap {
             if hyphen || !endsSentence(texts[previous]) {
                 return .init(decision: .unresolved, reasons: [.spacing, .textualContinuation])
             }
             return .init(decision: .newParagraph, reasons: [.spacing])
         }
-        if let typical = profile.step,
-           a.width < profile.width * 0.80, endsSentence(texts[previous]),
+        if a.width < profile.width * 0.80, endsSentence(texts[previous]),
            abs(currentEdge - profile.margin) <= max(0.001, profile.height * 0.20),
            step > typical * 1.18, step - typical > profile.height * 0.20 {
             return .init(decision: .newParagraph, reasons: [.spacing, .lineExtent])
@@ -296,11 +309,7 @@ enum PdfSemanticParagraphReconstructor {
             // Source blank lines conflicting with normal spacing remain uncertain.
             return .init(decision: .unresolved, reasons: [.explicitParagraph, .insufficientEvidence])
         }
-        if let typical = profile.step {
-            guard step <= typical * 1.18 || hyphen else {
-                return .init(decision: .unresolved, reasons: [.spacing, .insufficientEvidence])
-            }
-        } else if gap > profile.height * 1.25 {
+        guard step <= typical * 1.18 || hyphen else {
             return .init(decision: .unresolved, reasons: [.spacing, .insufficientEvidence])
         }
         return .init(decision: .continues, reasons: reasons)

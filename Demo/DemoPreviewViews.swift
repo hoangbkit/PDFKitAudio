@@ -70,8 +70,10 @@ final class PDFCoordinator {
     private var url: URL?
     private var requestedIndex: Int?
     private var observation: DemoPDFObservation?
+    private var sourceAccess: DemoSourceAccess?
     private weak var view: PDFView?
     private var isNavigating = false
+    private var navigationGeneration = UUID()
     init(pageIndex: Binding<Int>) { self.pageIndex = pageIndex }
 
     func makeView() -> PDFView {
@@ -80,13 +82,8 @@ final class PDFCoordinator {
         view.displayMode = .singlePageContinuous
         self.view = view
         let token = NotificationCenter.default.addObserver(forName: .PDFViewPageChanged, object: view, queue: .main) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self, !self.isNavigating, let view = self.view, let page = view.currentPage, let document = view.document else { return }
-                let index = document.index(for: page)
-                guard index != NSNotFound, self.pageIndex.wrappedValue != index else { return }
-                self.requestedIndex = index
-                self.pageIndex.wrappedValue = index
-            }
+            // This observer explicitly delivers on OperationQueue.main.
+            MainActor.assumeIsolated { self?.pageChanged() }
         }
         observation = DemoPDFObservation(token: token)
         return view
@@ -96,10 +93,32 @@ final class PDFCoordinator {
         let changed = self.url != url
         isNavigating = true
         defer { isNavigating = false }
-        if changed { self.url = url; view.document = PDFDocument(url: url) }
+        if changed {
+            let access = DemoSourceAccess(url: url)
+            self.url = url
+            view.document = PDFDocument(url: url)
+            sourceAccess = access
+        }
         if changed || requestedIndex != index, let page = view.document?.page(at: index) {
+            navigationGeneration = UUID()
             requestedIndex = index
             view.go(to: page)
+        }
+    }
+
+    private func pageChanged() {
+        let expected = pageIndex.wrappedValue
+        guard !isNavigating, requestedIndex == expected, let view,
+              let page = view.currentPage, let document = view.document else { return }
+        let index = document.index(for: page)
+        guard index != NSNotFound, index != expected else { return }
+        let generation = navigationGeneration
+        Task { @MainActor [weak self] in
+            // A new element/page request must win over a previously queued scroll.
+            guard let self, self.navigationGeneration == generation,
+                  self.pageIndex.wrappedValue == expected else { return }
+            self.requestedIndex = index
+            self.pageIndex.wrappedValue = index
         }
     }
 }

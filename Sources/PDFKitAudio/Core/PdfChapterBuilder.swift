@@ -262,7 +262,8 @@ enum PdfChapterBuilder {
                 range: firstPage.pageIndex...lastPage.pageIndex,
                 order: order,
                 pages: sourcePages,
-                elements: []
+                elements: [],
+                convertsContent: false
             ) {
                 chapters.append(chapter)
                 for page in sourcePages { semanticOwners[page.pageIndex] = order }
@@ -302,7 +303,8 @@ enum PdfChapterBuilder {
         range: ClosedRange<Int>,
         order: Int,
         pages: [PdfPageContent],
-        elements: [PdfSemanticElement]? = nil
+        elements: [PdfSemanticElement]? = nil,
+        convertsContent: Bool = true
     ) -> PdfChapter? {
         let sourcePages = pages.filter { range.contains($0.pageIndex) }
         guard !sourcePages.isEmpty else { return nil }
@@ -312,7 +314,7 @@ enum PdfChapterBuilder {
 
         // Seed identity from the original canonical navigation text, keeping
         // parsed IDs stable while adopting semantic text and presentation.
-        return convertedChapter(PdfChapter(
+        let chapter = PdfChapter(
             title: title,
             pageRange: range,
             order: order,
@@ -321,14 +323,17 @@ enum PdfChapterBuilder {
             confidence: averageConfidence(of: sourcePages),
             isOCRSourced: sourcePages.contains { $0.isOCRSourced },
             elements: elements ?? PdfSemanticContentBuilder.elements(from: sourcePages)
-        ), pages: pages)
+        )
+        // Synthetic prototypes only seed navigation identity. Their assigned
+        // semantic content is converted once after global continuity assembly.
+        return convertsContent ? convertedChapter(chapter, pages: pages) : chapter
     }
 
     private static func convertedChapter(_ chapter: PdfChapter, elements: [PdfSemanticElement]? = nil,
                                          pages: [PdfPageContent]) -> PdfChapter {
         let content = elements ?? chapter.elements
         let semantic = PdfSemanticChapter(id: chapter.id, title: chapter.title, order: chapter.order, elements: content)
-        let indexes = Set(content.flatMap(\.sourcePageIndexes))
+        let indexes = Set(content.flatMap { $0.sourceSpans.map(\.pageIndex) })
         let contributing = pages.filter { indexes.contains($0.pageIndex) }
         let previewOptions = PdfConversionOptions(includeChapterTitles: true,
             html: .init(format: .document, includesDefaultStyles: true))

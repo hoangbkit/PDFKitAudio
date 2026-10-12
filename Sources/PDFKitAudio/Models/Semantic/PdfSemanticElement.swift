@@ -147,12 +147,13 @@ public struct PdfSemanticElement: Identifiable, Hashable, Codable, Sendable {
         if case let .heading(level, _) = content, level < 1 {
             throw PdfSemanticError.invalidHeadingLevel
         }
+        let textLength = content.text.utf16.count
         for span in sourceSpans {
-            _ = try span.outputRange.stringRange(in: content.text)
+            _ = try span.outputRange.stringRange(in: content.text, utf16Count: textLength)
         }
         for continuation in continuations {
             _ = try PdfTextRange(location: continuation.outputOffset, length: 0)
-                .stringRange(in: content.text)
+                .stringRange(in: content.text, utf16Count: textLength)
         }
         self.content = content
         self.sourceSpans = sourceSpans

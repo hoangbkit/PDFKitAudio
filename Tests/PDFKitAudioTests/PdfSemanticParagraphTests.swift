@@ -20,6 +20,47 @@ final class PdfSemanticParagraphTests: XCTestCase {
         try assertExactMapping(result)
     }
 
+    func testRunningOutputOffsetsPreserveUnicodeSpansAcrossManyPhysicalLines() throws {
+        let texts = (0..<30).map { "Ordinary prose line \($0) preserves 😀 café and 日本語 without changing source words." }
+        let result = try reconstruct(candidates(texts))
+        let element = try XCTUnwrap(result.elements.first)
+        XCTAssertEqual(result.elements.count, 1)
+        XCTAssertEqual(element.kind, .paragraph)
+        XCTAssertEqual(element.text, texts.joined(separator: " "))
+        XCTAssertEqual(element.sourceSpans.count, texts.count)
+        var offset = 0
+        for (index, span) in element.sourceSpans.enumerated() {
+            XCTAssertEqual(span.outputRange.location, offset)
+            XCTAssertEqual(span.outputRange.length, texts[index].utf16.count)
+            offset += texts[index].utf16.count + 1
+        }
+        try assertExactMapping(result)
+    }
+
+    func testSparseTwoLineProseAbstainsWithoutIndependentSpacingProfile() throws {
+        let texts = Array(prose.prefix(2))
+        let result = try reconstruct(candidates(texts))
+        XCTAssertEqual(result.elements.map(\.kind), [.preservedContent, .preservedContent])
+        XCTAssertEqual(result.elements.map(\.text), texts)
+        XCTAssertEqual(result.elements[1].leadingBoundary?.decision, .unresolved)
+        XCTAssertTrue(result.elements[1].leadingBoundary?.reasons.contains(.insufficientEvidence) == true)
+        XCTAssertEqual(PdfSemanticChapter(id: "sparse", title: "Sparse", order: 0, elements: result.elements).toPlainText(), result.page.text)
+        try assertExactMapping(result)
+    }
+
+    func testExplicitBlankLinesSurviveUnresolvedStructureWithoutProseClassification() throws {
+        let texts = ["// first original source comment", "// second original source comment"]
+        let source = texts.joined(separator: "\n\n")
+        let marked = PdfSemanticLineCandidate.markingSourceBreaks(candidates(texts), sourceText: source)
+        let result = try reconstruct(marked, separator: "\n\n")
+        XCTAssertEqual(result.elements.map(\.kind), [.preservedContent, .preservedContent])
+        XCTAssertEqual(result.elements[1].leadingBoundary?.decision, .unresolved)
+        XCTAssertTrue(result.elements[1].leadingBoundary?.reasons.contains(.explicitParagraph) == true)
+        let chapter = PdfSemanticChapter(id: "unknown", title: "Unknown", order: 0, elements: result.elements)
+        XCTAssertEqual(chapter.toPlainText(), source)
+        try assertExactMapping(result)
+    }
+
     func testArtificialBlockSeparatorsAndInlineHeadingHintsDoNotSplitProse() throws {
         let lines = Array(prose.prefix(3)).enumerated().map { index, text in
             candidate(text, index: index, role: index == 1 ? .heading : .body, block: index)

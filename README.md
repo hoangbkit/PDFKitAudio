@@ -216,7 +216,7 @@ Parsed output models are immutable and Sendable. Generated page, TOC, chapter, a
 
 `PdfChapter.htmlPreview` remains an escaped, immutable convenience representation derived during chapter construction. Canonical selected text and page provenance remain the source of truth.
 
-### Typed semantic output (issue #9, passes 1–5)
+### Typed semantic output (issue #9, passes 1–6)
 
 Swift apps can access `page.elements`, `chapter.elements`,
 `chapter.semanticContent`, and `book.semanticDocument` directly. The new value
@@ -277,7 +277,9 @@ no generated title; `htmlPreview` uses complete styled HTML with duplicate title
 suppressed. Manual chapter initializers retain their supplied strings. Canonical
 page text, `allPlainText(separator:)`, chapter IDs/navigation and legacy TTS algorithms
 retain their contracts. Existing chapter-based consumers receive the corrected text.
-Pass 5 adds the rich shared demo. Final correctness/resource review remains pass 6.
+Pass 5 adds the rich shared demo. Pass 6 adds review fixes and evaluation/resource
+harnesses; Apple runtime/UI validation and measurements remain pending. See
+[the final review](docs/SEMANTIC_REVIEW.md) for precise status and limitations.
 Compare `page.elements` separately when assessing
 semantic differences: page equality/hash retain the canonical text/provenance
 contract. See [the semantic API contract](docs/SEMANTIC_OUTPUT.md) for mapping,

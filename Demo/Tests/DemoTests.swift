@@ -1,6 +1,7 @@
 import Foundation
 import PDFKit
 import PDFKitAudio
+import SwiftUI
 import XCTest
 @testable import PDFKitAudioDemo
 
@@ -128,8 +129,82 @@ final class DemoTests: XCTestCase {
         try await waitUntil { !model.isConverting }
     }
 
-    private func waitUntil(_ predicate: () -> Bool) async throws {
-        for _ in 0..<200 {
+    func testQueuedPDFScrollCannotOverrideAnExplicitPageRequest() async throws {
+        var selected = 0
+        let binding = Binding(get: { selected }, set: { selected = $0 })
+        let coordinator = PDFCoordinator(pageIndex: binding)
+        let view = coordinator.makeView()
+        let url = try DemoSamples.url(for: .sections)
+        coordinator.update(view, url: url, index: 0)
+        let second = try XCTUnwrap(view.document?.page(at: 1))
+        view.go(to: second)
+        NotificationCenter.default.post(name: .PDFViewPageChanged, object: view)
+        selected = 2
+        coordinator.update(view, url: url, index: 2)
+        await Task.yield()
+        await Task.yield()
+        XCTAssertEqual(selected, 2)
+        let document = try XCTUnwrap(view.document)
+        XCTAssertEqual(document.index(for: try XCTUnwrap(view.currentPage)), 2)
+    }
+
+    func testOldPDFNotificationCannotUndoAPageBindingChangeBeforeViewUpdate() async throws {
+        var selected = 1
+        let binding = Binding(get: { selected }, set: { selected = $0 })
+        let coordinator = PDFCoordinator(pageIndex: binding)
+        let view = coordinator.makeView()
+        let url = try DemoSamples.url(for: .pages)
+        coordinator.update(view, url: url, index: 1)
+        selected = 0
+        NotificationCenter.default.post(name: .PDFViewPageChanged, object: view)
+        await Task.yield()
+        XCTAssertEqual(selected, 0)
+        coordinator.update(view, url: url, index: selected)
+        await Task.yield()
+        let document = try XCTUnwrap(view.document)
+        XCTAssertEqual(document.index(for: try XCTUnwrap(view.currentPage)), 0)
+    }
+
+    func testNativeAndVisionImportsReachDemoExportsWithoutReparsingOrStaleSpans() async throws {
+        for mode in [OCROptions.never, .always] {
+            let model = DemoViewModel()
+            model.ocrMode = mode
+            model.loadSample(.paragraphs)
+            try await waitUntil(iterations: 1_500) { !model.isParsing }
+            XCTAssertNil(model.errorMessage)
+            let book = try XCTUnwrap(model.book)
+            let page = try XCTUnwrap(book.pages.first)
+            XCTAssertEqual(page.extractionSource, mode == .always ? .ocr : .native)
+            for chapter in book.chapters {
+                for element in chapter.elements {
+                    for span in element.sourceSpans {
+                        let source = try XCTUnwrap(book.pages.first { $0.pageIndex == span.pageIndex })
+                        _ = try span.sourceText(in: source)
+                        _ = try span.outputRange.substring(in: element.text)
+                    }
+                }
+                XCTAssertEqual(chapter.plainText, chapter.toPlainText())
+            }
+            model.scope = .document
+            model.filterMode = .excluding
+            model.filterKinds = [.pageHeader, .pageFooter]
+            for format in DemoViewModel.ExportFormat.allCases {
+                model.format = format
+                try await waitUntil { !model.isConverting }
+                let expected: String
+                switch format {
+                case .plainText: expected = book.toPlainText(options: model.conversionOptions)
+                case .markdown: expected = book.toMarkdown(options: model.conversionOptions)
+                case .html: expected = book.toHTML(options: model.conversionOptions)
+                }
+                XCTAssertEqual(model.generatedOutput, expected)
+                XCTAssertTrue(model.book === book)
+            }
+        }
+    }
+
+    private func waitUntil(iterations: Int = 200, _ predicate: () -> Bool) async throws {
+        for _ in 0..<iterations {
             if predicate() { return }
             try await Task.sleep(nanoseconds: 20_000_000)
         }
