@@ -159,6 +159,40 @@ supports them. Lowercase is an extra fallback cue, not a general requirement.
 Provenance is rebased through the same normalization path; inserted separators
 remain unmapped and merged page/column transitions retain continuation metadata.
 
+## Retained page numbers
+
+Pagination is classified before learning body profiles. A retained number near a
+page edge cannot supply a spacing sample or inherit the surrounding paragraph's
+prose classification. Confirmed top numbers become `pageHeader`, bottom numbers
+become `pageFooter`; source text and UTF-16 attribution remain intact. Ambiguous
+edge-number candidates stay separate as `preservedContent` with unresolved boundaries.
+
+Candidates require positioned, narrow text in the outer 12% of the page and ordinary
+or smaller typography. Recognized forms include decimal numbers, dash-decorated
+numbers, canonical Roman numerals, `17 / 240`, `17 of 240`, `Page 17` and `p. 17`.
+Confirmation requires separation from other content and at least two independent
+body-text lines. An explicit Page/p. label can establish a single-page folio; bare
+numbers need at least three distinct pages with a consistent printed-number offset,
+format/total and compatible placement/size. Matching mirrored margins are supported.
+Placement clusters are confirmed separately, so one unusual placement does not
+invalidate the rest. Roman and decimal sequences do not corroborate one another.
+
+Numbers in body text, explicit headings, table cells, list items, captions and
+footnotes are not classified by this detector. Missing geometry cannot establish
+pagination. These conservative rules do not claim universal folio detection.
+Existing cleanup can still remove proven pagination before semantic reconstruction;
+use `.minimal` cleanup when retained source text and filterable pagination are wanted.
+
+```swift
+let options = PdfConversionOptions(
+    elementFilter: .excluding([.pageHeader, .pageFooter])
+)
+let text = book.toPlainText(options: options)
+```
+
+Retained page numbers remain structural barriers during document assembly. Filtering
+hides them in exports; it does not retroactively join the prose around them.
+
 ## Page and column continuity
 
 Page-local elements remain source-local fragments. Consume chapter/document

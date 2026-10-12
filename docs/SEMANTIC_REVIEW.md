@@ -1,5 +1,26 @@
 # Semantic output review — pass 6
 
+## Retained pagination follow-up — 2026-10-12
+
+PR #11 now excludes numeric edge candidates before learning prose profiles and
+classifies supported pagination as page headers/footers. Sequence offsets, decimal
+and Roman formats, explicit labels, separation, placement clusters and mirrored
+margins supply evidence. Ambiguous candidates remain separate preserved content;
+body numbers and explicit structural roles are not relabeled. Classification does
+not delete or rewrite canonical page text, and existing cleanup still runs first.
+
+Add 14 regression methods covering native/geometry-only sequences, Roman numerals,
+mirrored margins, explicit/ambiguous labels, profile contamination, ordinary numbers,
+headings/lists/tables/footnotes, inconsistent totals/placement, geometry absence,
+filtering, exact source mappings and native/injected-OCR public parser paths.
+
+Local verification: all 113 Swift source/test/demo files parse without syntax errors;
+whitespace checks and eight independent CommonMark/HTML literal contracts pass.
+Swift compilation and Apple test execution remain pending because this environment
+has no Swift/Xcode. No workflows were dispatched or rerun. The original PDF remains
+unavailable; fixture coverage is not confirmation against the user's actual file.
+
+
 ## Stacked contextual paragraph fix — 2026-10-12
 
 Stacked on PR #10 at `89b6953`; the parent implementation remains unchanged.

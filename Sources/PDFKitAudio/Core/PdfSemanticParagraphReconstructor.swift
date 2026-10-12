@@ -21,22 +21,29 @@ enum PdfSemanticParagraphReconstructor {
     /// Borrowed profiles never become donors, so errors cannot propagate through a book.
     struct Context {
         fileprivate let pages: [Int: [String: Profile]]
+        fileprivate let pagination: [Int: [Int: PdfSemanticPagination.Side]]
     }
 
     static func context(pages: [PdfPageContent], evidence: [Int: PdfSemanticPageEvidence],
                         checkpoint: () throws -> Void = {}) rethrows -> Context {
         var result: [Int: [String: Profile]] = [:]
+        var pagination: [PdfSemanticPagination.Candidate] = []
         for page in pages {
             try checkpoint()
-            guard let source = evidence[page.pageIndex], source.allowsPageContinuity,
+            guard let source = evidence[page.pageIndex],
                   let texts = text(for: source.lines, in: page.text) else { continue }
-            result[page.pageIndex] = localProfiles(lines: source.lines, texts: texts)
+            let candidates = PdfSemanticPagination.candidates(pageIndex: page.pageIndex, lines: source.lines, texts: texts)
+            pagination.append(contentsOf: candidates.values)
+            if source.allowsPageContinuity {
+                result[page.pageIndex] = localProfiles(lines: source.lines, texts: texts, excluding: Set(candidates.keys))
+            }
         }
-        return Context(pages: result)
+        return Context(pages: result, pagination: PdfSemanticPagination.confirmed(pagination))
     }
 
-    private static func localProfiles(lines: [PdfSemanticPageEvidence.Line], texts: [String]) -> [String: Profile] {
-        let markers = repeatedListMarkers(texts: texts, lines: lines)
+    private static func localProfiles(lines: [PdfSemanticPageEvidence.Line], texts: [String],
+                                      excluding pagination: Set<Int>) -> [String: Profile] {
+        let markers = repeatedListMarkers(texts: texts, lines: lines).union(pagination)
         return Dictionary(grouping: lines.indices, by: { lines[$0].lane }).mapValues {
             profile(lines: lines, texts: texts, indexes: $0, excluding: markers)
         }
@@ -59,8 +66,13 @@ enum PdfSemanticParagraphReconstructor {
         guard let evidence, !evidence.lines.isEmpty else { return fallback() }
         let lines = evidence.lines
         guard let texts = text(for: lines, in: page.text) else { return fallback() }
+        let pagination = PdfSemanticPagination.candidates(pageIndex: page.pageIndex, lines: lines, texts: texts)
+        let paginationIndexes = Set(pagination.keys)
+        let confirmedPagination = context?.pagination[page.pageIndex]
+            ?? PdfSemanticPagination.confirmed(Array(pagination.values))[page.pageIndex] ?? [:]
         let laneIndexes = Dictionary(grouping: lines.indices, by: { lines[$0].lane })
-        let local = context?.pages[page.pageIndex] ?? localProfiles(lines: lines, texts: texts)
+        let local = context?.pages[page.pageIndex]
+            ?? localProfiles(lines: lines, texts: texts, excluding: paginationIndexes)
         // Deterministic donor order. Reuse only typography/spacing, never another
         // region's absolute margin, indentation indexes or reading order.
         let neighbors = [-1, 1].flatMap { offset -> [Profile] in
@@ -75,9 +87,10 @@ enum PdfSemanticParagraphReconstructor {
             profiles[lane] = borrowingSpacing(for: own, samePage: samePage, neighbors: neighbors)
         }
         let repeatedMarkers = repeatedListMarkers(texts: texts, lines: lines)
-        let pageProfile = profile(lines: lines, texts: texts, indexes: Array(lines.indices), excluding: repeatedMarkers)
+        let pageProfile = profile(lines: lines, texts: texts, indexes: Array(lines.indices),
+            excluding: repeatedMarkers.union(paginationIndexes))
         let headings = Set(lines.indices.filter { index in
-            guard let rect = lines[index].rect else { return false }
+            guard !paginationIndexes.contains(index), let rect = lines[index].rect else { return false }
             let profile = pageProfile
             let sizeChange: Bool
             if let size = lines[index].fontSize, let body = profile.fontSize {
@@ -88,13 +101,13 @@ enum PdfSemanticParagraphReconstructor {
             return sizeChange && texts[index].count <= 100
                 && (rect.width < profile.width * 0.85 || lines[index].role == .heading
                     || hasSeparatedBodyRun(beside: index, lines: lines, texts: texts,
-                        profile: profile, repeatedMarkers: repeatedMarkers))
+                        profile: profile, repeatedMarkers: repeatedMarkers.union(paginationIndexes)))
                 && !looksLikeCode(texts[index])
         })
 
         func body(_ index: Int) -> Bool {
             guard let profile = profiles[lines[index].lane], profile.supportsProse,
-                  valid(lines[index].rect), !headings.contains(index),
+                  valid(lines[index].rect), !headings.contains(index), !paginationIndexes.contains(index),
                   !repeatedMarkers.contains(index), !looksLikeCode(texts[index]),
                   !looksLikeFormula(texts[index]), !hasBullet(texts[index]) else { return false }
             if let size = lines[index].fontSize, let typical = profile.fontSize,
@@ -119,7 +132,11 @@ enum PdfSemanticParagraphReconstructor {
             let previous = index - 1
             let decision: PdfSemanticBoundary
             let sameLane = lines[previous].lane == lines[index].lane
-            if headings.contains(previous) || headings.contains(index)
+            if paginationIndexes.contains(previous) || paginationIndexes.contains(index) {
+                let confirmed = confirmedPagination[previous] != nil || confirmedPagination[index] != nil
+                decision = .init(decision: confirmed ? .newParagraph : .unresolved,
+                    reasons: confirmed ? [.structuralBoundary] : [.insufficientEvidence])
+            } else if headings.contains(previous) || headings.contains(index)
                 || repeatedMarkers.contains(index) || hasBullet(texts[index]) {
                 decision = .init(decision: .newParagraph, reasons: [.structuralBoundary])
             } else if sameLane, body(previous), body(index), let profile = profiles[lines[index].lane] {
@@ -161,7 +178,8 @@ enum PdfSemanticParagraphReconstructor {
                     let range = try PdfTextRange(location: first.location, length: last.upperBound - first.location)
                     let value = try range.substring(in: page.text)
                     let output = try PdfTextRange(location: 0, length: value.utf16.count)
-                    return try PdfSemanticElement(content: .preservedContent(text: value),
+                    let content = confirmedPagination[group.indexes[0]]?.content(value) ?? .preservedContent(text: value)
+                    return try PdfSemanticElement(content: content,
                         sourceSpans: [PdfSourceSpan(pageIndex: page.pageIndex, sourceRange: range,
                             outputRange: output, extractionSource: page.extractionSource)],
                         leadingBoundary: group.boundary)
