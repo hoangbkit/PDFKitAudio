@@ -4,7 +4,8 @@ Implementation and static review for issue [#9](https://github.com/hoangbkit/PDF
 are recorded in [PR #10](https://github.com/hoangbkit/PDFKitAudio/pull/10). Review
 fixes, regression/evaluation cases and measurement harnesses are implemented.
 **The prior CI fixes passed Fast CI and the Full CI matrix at `38f4a16`.
-The new wide-heading/prose-normalization follow-up awaits an Apple rerun. Hosted demo tests, UI/device checks, corpus accuracy and opt-in
+The wide-heading follow-up ran at `b5dc567`: its only failure was an incorrect
+OCR canonical-spacing expectation, now corrected and awaiting a rerun. Hosted demo tests, UI/device checks, corpus accuracy and opt-in
 resource measurements remain pending.** This review does not close #9 or establish
 release readiness.
 
@@ -111,6 +112,24 @@ an original **Wide Chapter Heading** sample for manual comparison.
 Local syntax/whitespace checks and the existing independent export-contract check
 pass. **This follow-up needs Apple execution and verification against the user's
 PDF before claiming that the screenshot's exact case is resolved.** No workflow
+was dispatched or rerun by the assistant.
+
+### Wide-heading Apple execution and canonical-spacing correction
+
+[Fast CI](https://github.com/hoangbkit/PDFKitAudio/actions/runs/38243685366) compiled
+and executed **401 methods at `b5dc567`: 4 skipped, 1 assertion failure**. The new
+wide native/OCR heading classification, supported-wrap normalization, public native
+justified-paragraph exports, negative cases and attribution assertions passed.
+The sole failure expected raw OCR text in `page.text`; the existing canonical
+extraction path correctly restores a blank line between the title and body.
+The test now checks that exact canonical spacing and `allPlainText()` parity,
+while retaining exact semantic text, kinds, exports and source-span checks.
+No production parser behavior or quality gate changed in this correction.
+
+[Demo Release](https://github.com/hoangbkit/PDFKitAudio/actions/runs/38243703595)
+also passed at `b5dc567`, including iOS archive and universal macOS demo build.
+The corrected test has not run on Apple CI. The original user PDF remains
+unverified, and hosted demo/device/resource checks remain pending. No workflow
 was dispatched or rerun by the assistant.
 
 ### Independent rendering contracts

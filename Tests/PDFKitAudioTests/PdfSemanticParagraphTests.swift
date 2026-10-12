@@ -403,7 +403,7 @@ final class PdfSemanticParagraphTests: XCTestCase {
         }
     }
 
-    func testPublicOCRWideHeadingNormalizesProseWithoutChangingSourceText() throws {
+    func testPublicOCRWideHeadingNormalizesProseAndRetainsCanonicalSpacing() throws {
         let title = "Chapter 2. Understanding Reliable Document Structure"
         let texts = [title] + prose
         let observations = texts.enumerated().map { index, text in
@@ -418,7 +418,10 @@ final class PdfSemanticParagraphTests: XCTestCase {
         let book = try parser.parse(data: TestPDFBuilder.digitalPDF(pages: [""]))
         let page = try XCTUnwrap(book.pages.first)
         XCTAssertEqual(page.extractionSource, .ocr)
-        XCTAssertEqual(page.text, texts.joined(separator: "\n"))
+        // Canonical extraction already restores the evidenced heading gap;
+        // semantic normalization keeps that source spacing and its offsets.
+        XCTAssertEqual(page.text, title + "\n\n" + prose.joined(separator: "\n"))
+        XCTAssertEqual(book.allPlainText(), page.text)
         XCTAssertEqual(page.elements.map(\.kind), [.heading, .paragraph])
         XCTAssertEqual(page.elements.map(\.text), [title, prose.joined(separator: " ")])
         XCTAssertEqual(book.toPlainText(), title + "\n\n" + prose.joined(separator: " "))
