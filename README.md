@@ -227,7 +227,9 @@ continuation/new-paragraph/unresolved boundary decisions, and UTF-16 source span
 are joined using local spacing, margins and typography within an accepted reading
 lane. Layout block separators and inline emphasis alone do not split prose. Real
 paragraph spacing or repeated first-line indentation can establish a boundary;
-conflicting evidence remains `unresolved` with source line structure preserved.
+conflicting boundaries remain `unresolved` while supported prose keeps its paragraph
+type and normalized wraps. Short passages can reuse independently measured body
+spacing from compatible same-page lanes or immediately adjacent pages.
 Clear typography can identify a heading at level 1. Unsupported regions and
 missing/mismatched geometry fall back to `preservedContent`.
 

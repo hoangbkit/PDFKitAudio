@@ -53,7 +53,7 @@ final class PdfSemanticContinuityTests: XCTestCase {
             let elements = PdfSemanticContentBuilder.elements(from: pages)
             XCTAssertEqual(elements.count, 2)
             XCTAssertEqual(elements[1].leadingBoundary?.decision, complete ? .newParagraph : .unresolved)
-            XCTAssertEqual(elements.map(\.kind), complete ? [.paragraph, .paragraph] : [.preservedContent, .preservedContent])
+            XCTAssertEqual(elements.map(\.kind), [.paragraph, .paragraph])
             try assertAttribution(elements, pages: pages)
         }
     }
@@ -64,7 +64,7 @@ final class PdfSemanticContinuityTests: XCTestCase {
                 : "To work correctly while preserving sentence continuity."] + Array(incoming.dropFirst())
             let pages = try [page(0, outgoing, y: 0.74, lastWidth: 0.60), page(1, right)]
             let elements = PdfSemanticContentBuilder.elements(from: pages)
-            XCTAssertEqual(elements.map(\.kind), supported ? [.paragraph] : [.preservedContent, .preservedContent])
+            XCTAssertEqual(elements.map(\.kind), supported ? [.paragraph] : [.paragraph, .paragraph])
             if supported {
                 XCTAssertEqual(elements[0].text, (outgoing + right).joined(separator: " "))
                 XCTAssertEqual(elements[0].sourcePageIndexes, [0, 1])
@@ -95,7 +95,7 @@ final class PdfSemanticContinuityTests: XCTestCase {
                                 page(1, incoming, allowsContinuity: false)]
         for (index, right) in alternatives.enumerated() {
             let elements = PdfSemanticContentBuilder.elements(from: [left, right])
-            XCTAssertEqual(elements.map(\.kind), Array(repeating: .preservedContent, count: index == 1 ? 3 : 2))
+            XCTAssertEqual(elements.map(\.kind), index == 1 ? [.paragraph, .preservedContent, .preservedContent] : [.paragraph, .paragraph])
             if index == 1 {
                 // Sparse incoming physical lines are not normalized into a
                 // complete paragraph without an independent spacing profile.
@@ -108,7 +108,7 @@ final class PdfSemanticContinuityTests: XCTestCase {
 
     func testLargeBottomBlankSpaceDoesNotEstablishPageContinuation() throws {
         let elements = PdfSemanticContentBuilder.elements(from: try [page(0, outgoing, y: 0.12), page(1, incoming)])
-        XCTAssertEqual(elements.map(\.kind), [.preservedContent, .preservedContent])
+        XCTAssertEqual(elements.map(\.kind), [.paragraph, .paragraph])
         XCTAssertEqual(elements[1].leadingBoundary?.decision, .unresolved)
     }
 
@@ -217,7 +217,7 @@ final class PdfSemanticContinuityTests: XCTestCase {
 
     func testSpatiallyAdjacentColumnsWithoutValidationAreNotJoined() throws {
         let result = try columnPage(validated: false)
-        XCTAssertEqual(result.elements.map(\.kind), [.preservedContent, .preservedContent])
+        XCTAssertEqual(result.elements.map(\.kind), [.paragraph, .paragraph])
         XCTAssertEqual(result.elements[1].leadingBoundary?.decision, .unresolved)
         XCTAssertTrue(result.elements.allSatisfy { $0.continuations.isEmpty })
     }

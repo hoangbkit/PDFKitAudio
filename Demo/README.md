@@ -136,3 +136,13 @@ The existing manual Demo Release workflow supports platform `macOS`, `iOS` or
 `both` and configuration `Debug`, `Release` or `both`. Selected artifacts are
 published in one `mycli-build-*` prerelease. macOS uses an unsigned universal
 `.app.zip`; iOS uses an unsigned `.xcarchive.zip` for local mycli signing/export.
+
+### Contextual paragraph regression sample
+
+Choose **Short & Uncertain Paragraphs** with Layout Auto or Always. The first page
+has a heading and a two-line introduction; it should display one flowing paragraph
+using compatible body spacing measured on page two. The second page has body prose
+between unclassified comments and a separate one-line paragraph. Prose should render
+normally even when Inspect shows an unresolved outer boundary. Compare Source and
+Export to check that canonical wraps remain in page text and supported wraps collapse
+in prose. This is an original fixture; it does not reproduce the user's PDF geometry.

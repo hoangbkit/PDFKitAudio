@@ -1,5 +1,45 @@
 # Semantic output review — pass 6
 
+## Stacked contextual paragraph fix — 2026-10-12
+
+Stacked on PR #10 at `89b6953`; the parent implementation remains unchanged.
+
+- Separate prose classification from uncertainty at same-page and page boundaries.
+  Supported prose retains paragraph type, normalized text and source attribution;
+  unresolved relationships keep fragments separate. Remove the narrow page-end,
+  three-line, larger-preceding-type, short-final-line promotion exception.
+- Prepare independent body profiles after cleanup. Prefer local measured spacing,
+  then compatible same-page lanes, then immediately adjacent pages. Require matching
+  direction, font/geometry and width; reject conflicting donors. Borrow spacing only,
+  never margins/order/indentation. Do not propagate borrowed profiles or use them to
+  authorize page/column continuation. Empty pages are not skipped.
+- Learn spacing from a repeated relative cluster rather than a median polluted by
+  paragraph gaps. Exclude explicit blanks, large gaps, structural content, substantial
+  alignment changes and incompatible typography. Keep ordinary double spacing.
+- Retain language cues as bounded support for modest spacing anomalies. Add a lower
+  spacing bound and a font-compatibility gate to primary joins. Preserve canonical
+  source text, supported wrap normalization and validated UTF-16 attribution.
+- Add 16 regression methods covering context priority/conflicts, short passages,
+  mid-page and one-line paragraphs, negative merge cases, native/injected-OCR public
+  parsing, conversion and exact source conservation. Update prior type assertions
+  for the new prose/boundary contract while retaining boundary and attribution checks.
+  The equation-barrier golden case now requires two correctly classified paragraphs;
+  standalone sparse input still requires abstention.
+- Add **Short & Uncertain Paragraphs** to the shared demo for visual review.
+
+Local verification: 111 Swift source/test/demo files parse without tree-sitter errors;
+`git diff --check` passes; the independent CommonMark/HTML script passes eight existing
+literal rendering contracts. These checks do **not** compile Swift or execute the
+parser. No Swift/Xcode toolchain is installed in this environment. Apple package,
+native PDFKit, injected-OCR and hosted demo tests remain pending. No workflows were
+dispatched or rerun. Actual screenshot geometry remains unverified because the source
+PDF has not been provided; new fixtures are original examples, not a reproduction.
+
+The profile prepass retains scalar metadata rather than PDF objects or duplicate
+page text. It adds work that still needs device/time/RSS measurement; no new iPhone
+performance claim is made.
+
+
 Implementation and static review for issue [#9](https://github.com/hoangbkit/PDFKitAudio/issues/9)
 are recorded in [PR #10](https://github.com/hoangbkit/PDFKitAudio/pull/10). Review
 fixes, regression/evaluation cases and measurement harnesses are implemented.

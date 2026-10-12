@@ -7,6 +7,7 @@ enum DemoSample: String, CaseIterable, Identifiable {
     case bundled = "Bundled PDF"
     case paragraphs = "Wraps & Paragraphs"
     case chapterOpening = "Wide Chapter Heading"
+    case contextualParagraphs = "Short & Uncertain Paragraphs"
     case pages = "Across Two Pages"
     case columns = "Two Columns"
     case structures = "Lists & Uncertain Content"
@@ -18,6 +19,7 @@ enum DemoSample: String, CaseIterable, Identifiable {
         case .bundled: return "The existing sample, parsed using the current OCR and layout settings."
         case .paragraphs: return "Original PDF with physical wraps, inline font changes, paragraph spacing and indentation. Inspect actual decisions and compare Page Text with Read."
         case .chapterOpening: return "Original wide chapter title above ordinary prose. Compare Source with Read: the title should be a heading and the physical body wraps should form one paragraph."
+        case .contextualParagraphs: return "A two-line introduction uses body spacing from the following page. Middle-page prose stays readable beside uncertain content; inspect boundaries separately from content type."
         case .pages: return "Original two-page PDF with prose near the first page bottom and the next page top. Inspect whether the parser supports the join, and all contributing pages."
         case .columns: return "Original two-column PDF. Try Layout Always and inspect accepted order and continuation reasons; a column transition is not automatically a supported join."
         case .structures: return "Original PDF with a list, code-like lines and a small text table. Uncertain content should remain visible; these examples do not imply confident role detection."
@@ -61,6 +63,21 @@ enum DemoSamples {
                         "An ordinary paragraph can contain several sentences without changing its structure.",
                         "Each physical line follows the same margin and the same familiar reading rhythm.",
                         "The final line may be shorter because it finishes the thought."], top: 150, x: 48, size: 12)]
+        case .contextualParagraphs:
+            return [
+                [Line(text: "Small services", x: 48, top: 50, size: 22)]
+                    + body(["Small independent services work together to deliver useful behavior and",
+                            "keep their responsibilities clear while preserving the complete discussion."],
+                           top: 150, x: 48, size: 12),
+                [Line(text: "// Unclassified opening material", x: 48, top: 50, size: 12)]
+                    + body(["An ordinary body paragraph establishes the document's reading rhythm.",
+                            "Its physical lines use consistent spacing and familiar body typography.",
+                            "The final line completes the discussion with enough context for readers."],
+                           top: 150, x: 48, size: 12)
+                    + body(["This is a complete one-line paragraph in the middle of the page."],
+                           top: 260, x: 48, size: 12)
+                    + [Line(text: "// Unclassified closing material", x: 48, top: 320, size: 12)]
+            ]
         case .paragraphs:
             return [[
                 Line(text: "Physical wraps, logical paragraphs", x: 48, top: 50, size: 22),

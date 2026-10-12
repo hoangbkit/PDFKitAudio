@@ -12,6 +12,8 @@ public enum PdfElementKind: String, CaseIterable, Codable, Hashable, Sendable {
 /// text, not an inferred cell grid or mathematical syntax. No kind implies that
 /// the current parser already detects that role.
 public enum PdfSemanticContent: Hashable, Codable, Sendable {
+    /// Supported prose. An unresolved outer boundary can leave a paragraph fragment;
+    /// inspect boundary/continuation metadata when completeness matters.
     case paragraph(text: String)
     case heading(level: Int, text: String)
     case listItem(marker: String?, text: String)

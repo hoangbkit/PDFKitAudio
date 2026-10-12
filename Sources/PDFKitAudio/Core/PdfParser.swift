@@ -254,10 +254,12 @@ public final class PdfParser: Sendable {
             }
         )
 
+        let semanticContext = try PdfSemanticParagraphReconstructor.context(
+            pages: pages, evidence: semanticEvidence, checkpoint: { try control.checkpoint() })
         pages = try pages.map { page in
             try control.checkpoint()
             guard let evidence = semanticEvidence.removeValue(forKey: page.pageIndex) else { return page }
-            let reconstructed = PdfSemanticParagraphReconstructor.reconstruct(page: page, evidence: evidence)
+            let reconstructed = PdfSemanticParagraphReconstructor.reconstruct(page: page, evidence: evidence, context: semanticContext)
             return PdfPageContent(pageIndex: page.pageIndex, nativeText: page.nativeText,
                 text: page.text, extractionSource: page.extractionSource,
                 confidence: page.confidence, elements: reconstructed.elements, continuityEdges: reconstructed.edges)

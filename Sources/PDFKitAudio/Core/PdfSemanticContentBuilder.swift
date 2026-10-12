@@ -36,10 +36,8 @@ enum PdfSemanticContentBuilder {
                     }
                     boundary = .init(decision: .unresolved, reasons: [.sourcePageBoundary, .insufficientEvidence])
                 }
-                if boundary.decision == .unresolved, result[result.count - 1].element.kind == .paragraph {
-                    result[result.count - 1].element = preserving(result[result.count - 1].element)
-                }
-                let incoming = boundary.decision == .unresolved && element.kind == .paragraph ? preserving(element) : element
+                // Uncertainty describes this boundary, not either fragment's type.
+                let incoming = element
                 result.append(.init(element: try! PdfSemanticElement(id: incoming.id, content: incoming.content,
                     sourceSpans: incoming.sourceSpans, leadingBoundary: boundary, continuations: incoming.continuations),
                     startPageIndex: page.pageIndex))
@@ -69,13 +67,6 @@ enum PdfSemanticContentBuilder {
         }
         return PdfSemanticContinuity.boundary(previous: a, next: b, previousText: left.text,
             nextText: right.text, reasons: reasons)
-    }
-
-    private static func preserving(_ element: PdfSemanticElement) -> PdfSemanticElement {
-        // Page-local wrap normalization is already established. Preserve that
-        // text and attribution while withdrawing the complete-paragraph claim.
-        try! PdfSemanticElement(content: .preservedContent(text: element.text), sourceSpans: element.sourceSpans,
-            leadingBoundary: element.leadingBoundary, continuations: element.continuations)
     }
 
     static func elements(fromLegacyText text: String) -> [PdfSemanticElement] {

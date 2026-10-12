@@ -19,7 +19,7 @@ final class PdfSemanticEvaluationTests: XCTestCase {
             ("heading-barrier", [["Overview"] + first], [[(0, 1), (0, 2), (0, 3)]], false, true, false),
             ("page-wrap", [first, second], [[(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2)]], false, false, false),
             ("sparse-two-lines", [Array(first.prefix(2))], [[(0, 0), (0, 1)]], false, false, true),
-            ("uncertain-equation-barrier", [first + ["x = y"] + second], [[(0, 0), (0, 1), (0, 2)], [(0, 4), (0, 5), (0, 6)]], false, false, true)
+            ("uncertain-equation-barrier", [first + ["x = y"] + second], [[(0, 0), (0, 1), (0, 2)], [(0, 4), (0, 5), (0, 6)]], false, false, false)
         ]
         for input in cases {
             let specs = input.pages.enumerated().map { pageIndex, texts in

@@ -1,12 +1,14 @@
 import Foundation
 
 /// Semantic decisions over accepted source order. Layout blocks remain unchanged.
-/// Profiles are local to a lane; punctuation/style alone never create paragraphs.
+/// Content type and boundary confidence are independent. Compatible context can
+/// supply spacing for short passages; punctuation alone never creates paragraphs.
 enum PdfSemanticParagraphReconstructor {
-    private struct Profile {
+    fileprivate struct Profile {
         let height: CGFloat
         let fontSize: CGFloat?
         let step: CGFloat?
+        let hasIndependentSpacing: Bool
         let margin: CGFloat
         let width: CGFloat
         let direction: PdfLayoutWritingDirection
@@ -15,9 +17,34 @@ enum PdfSemanticParagraphReconstructor {
         let sampleCount: Int
     }
 
+    /// Only independently measured scalar profiles are retained between pages.
+    /// Borrowed profiles never become donors, so errors cannot propagate through a book.
+    struct Context {
+        fileprivate let pages: [Int: [String: Profile]]
+    }
+
+    static func context(pages: [PdfPageContent], evidence: [Int: PdfSemanticPageEvidence],
+                        checkpoint: () throws -> Void = {}) rethrows -> Context {
+        var result: [Int: [String: Profile]] = [:]
+        for page in pages {
+            try checkpoint()
+            guard let source = evidence[page.pageIndex], source.allowsPageContinuity,
+                  let texts = text(for: source.lines, in: page.text) else { continue }
+            result[page.pageIndex] = localProfiles(lines: source.lines, texts: texts)
+        }
+        return Context(pages: result)
+    }
+
+    private static func localProfiles(lines: [PdfSemanticPageEvidence.Line], texts: [String]) -> [String: Profile] {
+        let markers = repeatedListMarkers(texts: texts, lines: lines)
+        return Dictionary(grouping: lines.indices, by: { lines[$0].lane }).mapValues {
+            profile(lines: lines, texts: texts, indexes: $0, excluding: markers)
+        }
+    }
+
     private struct Group {
         var indexes: [Int]
-        var preserved: Bool
+        let preserved: Bool
         let heading: Bool
         let boundary: PdfSemanticBoundary?
     }
@@ -26,18 +53,29 @@ enum PdfSemanticParagraphReconstructor {
         reconstruct(page: page, evidence: evidence).elements
     }
 
-    static func reconstruct(page: PdfPageContent, evidence: PdfSemanticPageEvidence?) -> PdfSemanticPageResult {
+    static func reconstruct(page: PdfPageContent, evidence: PdfSemanticPageEvidence?,
+                            context: Context? = nil) -> PdfSemanticPageResult {
         func fallback() -> PdfSemanticPageResult { .init(elements: page.elements, edges: nil) }
         guard let evidence, !evidence.lines.isEmpty else { return fallback() }
         let lines = evidence.lines
         guard let texts = text(for: lines, in: page.text) else { return fallback() }
         let laneIndexes = Dictionary(grouping: lines.indices, by: { lines[$0].lane })
-        var profiles: [String: Profile] = [:]
-        for (lane, indexes) in laneIndexes {
-            profiles[lane] = profile(lines: lines, texts: texts, indexes: indexes)
+        let local = context?.pages[page.pageIndex] ?? localProfiles(lines: lines, texts: texts)
+        // Deterministic donor order. Reuse only typography/spacing, never another
+        // region's absolute margin, indentation indexes or reading order.
+        let neighbors = [-1, 1].flatMap { offset -> [Profile] in
+            let adjacent = page.pageIndex.addingReportingOverflow(offset)
+            guard !adjacent.overflow, let lanes = context?.pages[adjacent.partialValue] else { return [] }
+            return lanes.keys.sorted().compactMap { lanes[$0] }
+        }
+        var profiles = local
+        for lane in local.keys.sorted() {
+            guard let own = local[lane], own.step == nil else { continue }
+            let samePage = local.keys.sorted().filter { $0 != lane }.compactMap { local[$0] }
+            profiles[lane] = borrowingSpacing(for: own, samePage: samePage, neighbors: neighbors)
         }
         let repeatedMarkers = repeatedListMarkers(texts: texts, lines: lines)
-        let pageProfile = profile(lines: lines, texts: texts, indexes: Array(lines.indices))
+        let pageProfile = profile(lines: lines, texts: texts, indexes: Array(lines.indices), excluding: repeatedMarkers)
         let headings = Set(lines.indices.filter { index in
             guard let rect = lines[index].rect else { return false }
             let profile = pageProfile
@@ -69,9 +107,13 @@ enum PdfSemanticParagraphReconstructor {
             }
         }
 
+        func supportedProse(_ index: Int) -> Bool {
+            body(index) && profiles[lines[index].lane]?.step != nil
+        }
+
         var groups: [Group] = []
         var columnJoins: [Int: [PdfBoundaryReason]] = [:]
-        var current = Group(indexes: [0], preserved: !body(0) && !headings.contains(0),
+        var current = Group(indexes: [0], preserved: !supportedProse(0) && !headings.contains(0),
             heading: headings.contains(0), boundary: nil)
         for index in lines.indices.dropFirst() {
             let previous = index - 1
@@ -101,38 +143,18 @@ enum PdfSemanticParagraphReconstructor {
                 if !sameLane { columnJoins[index] = decision.reasons }
                 current.indexes.append(index)
             } else {
-                if decision.decision == .unresolved, !current.heading { current.preserved = true }
                 groups.append(current)
                 current = Group(indexes: [index],
-                    preserved: (!body(index) && !headings.contains(index)) || decision.decision == .unresolved,
+                    preserved: !supportedProse(index) && !headings.contains(index),
                     heading: headings.contains(index), boundary: decision)
             }
         }
         groups.append(current)
 
-        func canRecoverCleanParagraph(_ group: Group) -> Bool {
-            guard group.preserved, !group.heading, group.indexes.count >= 3,
-                  group.indexes.allSatisfy(body), let first = group.indexes.first,
-                  let last = group.indexes.last, first > 0, last == lines.count - 1,
-                  !body(first - 1), lines[first - 1].lane == lines[first].lane,
-                  let profile = profiles[lines[first].lane], profile.step != nil,
-                  let start = lines[first].rect, let end = lines[last].rect,
-                  let previous = lines[first - 1].rect,
-                  let titleSize = lines[first - 1].fontSize, let bodySize = profile.fontSize,
-                  titleSize.isFinite, bodySize.isFinite, bodySize > 0, titleSize >= bodySize * 1.28,
-                  start.minY - previous.maxY >= profile.height * 1.5,
-                  coherent(previous, start), end.width < profile.width * 0.80,
-                  PdfSemanticContinuity.endsCleanSentence(texts[last]) else { return false }
-            let leading = profile.direction == .rightToLeft ? -start.maxX : start.minX
-            return abs(leading - profile.margin) <= max(0.001, profile.height * 0.20)
-                && group.indexes.allSatisfy { lines[$0].lane == lines[first].lane }
-        }
-
         do {
             let elements = try groups.map { group in
-                // An uncertain outer boundary withdraws the complete-paragraph
-                // claim. It does not undo independently supported internal wraps.
-                // Groups containing unsupported lines still retain source layout.
+                // Unsupported structures keep source layout. Prose classification
+                // depends on its own evidence, not the boundary before/after it.
                 if group.preserved && !group.indexes.allSatisfy(body) {
                     let first = lines[group.indexes[0]].range
                     let last = lines[group.indexes.last!].range
@@ -185,7 +207,7 @@ enum PdfSemanticParagraphReconstructor {
                 }
                 let content: PdfSemanticContent = group.heading
                     ? .heading(level: 1, text: value)
-                    : group.preserved && !canRecoverCleanParagraph(group)
+                    : group.preserved
                         ? .preservedContent(text: value) : .paragraph(text: value)
                 return try PdfSemanticElement(content: content, sourceSpans: spans,
                     leadingBoundary: group.boundary, continuations: continuations)
@@ -249,9 +271,10 @@ enum PdfSemanticParagraphReconstructor {
         return false
     }
 
-    private static func profile(lines: [PdfSemanticPageEvidence.Line], texts: [String], indexes: [Int]) -> Profile {
+    private static func profile(lines: [PdfSemanticPageEvidence.Line], texts: [String], indexes: [Int],
+                                excluding markers: Set<Int>) -> Profile {
         let eligible = indexes.filter {
-            guard valid(lines[$0].rect), !looksLikeCode(texts[$0]),
+            guard valid(lines[$0].rect), !markers.contains($0), !looksLikeCode(texts[$0]),
                   !looksLikeFormula(texts[$0]), !hasBullet(texts[$0]) else { return false }
             switch lines[$0].role {
             case .body, .unknown, .heading: return true
@@ -278,14 +301,17 @@ enum PdfSemanticParagraphReconstructor {
         for (left, right) in zip(eligible, eligible.dropFirst()) where right == left + 1 {
             if let a = lines[left].rect, let b = lines[right].rect,
                ordinaryTypography(left), ordinaryTypography(right),
-               coherent(a, b), lines[left].lane == lines[right].lane {
+               compatibleFonts(lines[left].fontSize, lines[right].fontSize),
+               coherent(a, b), lines[left].lane == lines[right].lane,
+               !lines[right].explicitBreakBefore, b.minY - a.minY <= height * 3,
+               abs(leading(a) - leading(b)) <= max(height * 0.5, width * 0.035) {
                 steps.append(b.minY - a.minY)
             }
         }
-        // Title-to-body spacing cannot supply a missing prose spacing sample.
-        // Two ordinary body lines do not provide an independent baseline.
-        let step = steps.count >= 2 ? median(steps) : nil
-        let supports = eligible.count >= 2 && eligible.contains { index in
+        // Repeated spacing is required. Isolated gaps, explicit blanks, titles and
+        // inset regions cannot manufacture a baseline for a two-line passage.
+        let step = repeatedSpacing(steps)
+        let supports = eligible.contains { index in
             texts[index].split(whereSeparator: \.isWhitespace).count >= 5
                 || texts[index].unicodeScalars.filter({ CharacterSet.letters.contains($0) }).count >= 35
                 || texts[index].unicodeScalars.filter({ (0x2E80...0x9FFF).contains($0.value) }).count >= 12
@@ -305,9 +331,51 @@ enum PdfSemanticParagraphReconstructor {
         }
         let typicalIndent = median(indentCandidates.map { leading(lines[$0].rect!) - margin }) ?? 0
         let matching = indentCandidates.filter { abs(leading(lines[$0].rect!) - margin - typicalIndent) <= tolerance * 2 }
-        return Profile(height: height, fontSize: font, step: step, margin: margin, width: width,
+        return Profile(height: height, fontSize: font, step: step, hasIndependentSpacing: step != nil,
+            margin: margin, width: width,
             direction: direction, indents: matching.count >= 2 ? Set(matching) : [], supportsProse: supports,
             sampleCount: eligible.count)
+    }
+
+    /// Densest relative-spacing cluster, with ties favoring the smaller step.
+    /// O(n log n) sorting plus a linear window; no pairwise clustering.
+    private static func repeatedSpacing(_ values: [CGFloat]) -> CGFloat? {
+        let sorted = values.filter { $0.isFinite && $0 > 0 }.sorted()
+        var start = 0, bestStart = 0, bestCount = 0
+        for end in sorted.indices {
+            while sorted[end] > sorted[start] * 1.18 { start += 1 }
+            if end - start + 1 > bestCount {
+                bestStart = start
+                bestCount = end - start + 1
+            }
+        }
+        guard bestCount >= 2 else { return nil }
+        return sorted[bestStart + (bestCount - 1) / 2]
+    }
+
+    private static func borrowingSpacing(for own: Profile, samePage: [Profile], neighbors: [Profile]) -> Profile {
+        guard own.supportsProse, own.height > 0, own.width > 0 else { return own }
+        func compatible(_ donor: Profile) -> Bool {
+            guard donor.supportsProse, donor.sampleCount >= 3, donor.hasIndependentSpacing,
+                  donor.direction == own.direction, donor.height > 0, donor.width > 0,
+                  own.height / donor.height >= 0.8, own.height / donor.height <= 1.25,
+                  own.width / donor.width >= 0.85, own.width / donor.width <= 1.15 else { return false }
+            switch (own.fontSize, donor.fontSize) {
+            case let (.some(a), .some(b)): return compatibleFonts(a, b)
+            case (.none, .none): return true
+            default: return false // Do not mix native and geometry-only typography.
+            }
+        }
+        let localMatches = samePage.filter(compatible)
+        let donors = localMatches.isEmpty ? neighbors.filter(compatible) : localMatches
+        let steps = donors.compactMap { donor in donor.step.map { $0 * own.height / donor.height } }
+        guard let smallest = steps.min(), let largest = steps.max(),
+              largest <= smallest * 1.18, let step = median(steps) else { return own }
+        // Keep local geometry and sample count. Borrowing cannot independently
+        // authorize a cross-page/column join or invent a first-line indentation.
+        return Profile(height: own.height, fontSize: own.fontSize, step: step, hasIndependentSpacing: false,
+            margin: own.margin, width: own.width, direction: own.direction,
+            indents: own.indents, supportsProse: own.supportsProse, sampleCount: own.sampleCount)
     }
 
     private static func edge(index: Int, elementID: String, lines: [PdfSemanticPageEvidence.Line],
@@ -316,7 +384,7 @@ enum PdfSemanticParagraphReconstructor {
         let leading = profile.direction == .rightToLeft ? -rect.maxX : rect.minX
         let atMargin = abs(leading - profile.margin) <= max(0.001, profile.height * 0.20)
         let indent = profile.indents.contains(index)
-        return .init(elementID: elementID, hasReliableProfile: allowContinuity && profile.supportsProse && profile.sampleCount >= 3 && profile.step != nil,
+        return .init(elementID: elementID, hasReliableProfile: allowContinuity && profile.supportsProse && profile.sampleCount >= 3 && profile.hasIndependentSpacing,
             atMargin: atMargin, paragraphIndent: indent, unexplainedIndent: !atMargin && !indent,
             fullLine: rect.width >= profile.width * 0.88,
             nearFullLine: rect.width >= profile.width * 0.75,
@@ -350,7 +418,7 @@ enum PdfSemanticParagraphReconstructor {
     private static func boundary(previous: Int, current: Int, lines: [PdfSemanticPageEvidence.Line],
                                  texts: [String], profile: Profile) -> PdfSemanticBoundary {
         let a = lines[previous].rect!, b = lines[current].rect!
-        guard coherent(a, b) else {
+        guard coherent(a, b), compatibleFonts(lines[previous].fontSize, lines[current].fontSize) else {
             return .init(decision: .unresolved, reasons: [.insufficientEvidence])
         }
         guard let typical = profile.step else {
@@ -361,6 +429,9 @@ enum PdfSemanticParagraphReconstructor {
         }
         let hyphen = lines[previous].trailingDiscretionaryHyphen || continuationHyphen(texts[previous])
         let step = b.minY - a.minY
+        guard step >= typical * 0.75 else {
+            return .init(decision: .unresolved, reasons: [.spacing, .insufficientEvidence])
+        }
         var reasons: [PdfBoundaryReason] = [.physicalLineWrap]
         if lines[previous].blockID != lines[current].blockID { reasons.append(.layoutBlockBoundary) }
         if profile.indents.contains(current) {
