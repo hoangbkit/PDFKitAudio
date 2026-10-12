@@ -174,6 +174,7 @@ enum PdfLayoutAnalyzer {
                 }
             }
         }
+        let columnTransitions = semanticColumnTransitions(layout: layout, readingOrder: readingOrder, lanes: semanticLanes)
         var semanticLines: [PdfSemanticLineCandidate] = []
         let analyzedText = materialize(
             blocks: blocks,
@@ -182,7 +183,8 @@ enum PdfLayoutAnalyzer {
             semanticLines: { semanticLines = $0 },
             semanticLane: { blockID in
                 semanticLanes[blockID] ?? "isolated:\(blockID)"
-            }
+            },
+            semanticTransition: { columnTransitions[$0] }
         )
         guard passesSanityChecks(
             output: analyzedText,
@@ -354,7 +356,8 @@ enum PdfLayoutAnalyzer {
         orderedBlockIDs: [Int],
         analysis: PdfSpecialStructureAnalysis,
         semanticLines: (([PdfSemanticLineCandidate]) -> Void)? = nil,
-        semanticLane: (Int) -> String = { _ in "source" }
+        semanticLane: (Int) -> String = { _ in "source" },
+        semanticTransition: (Int) -> PdfSemanticColumnTransition? = { _ in nil }
     ) -> String {
         let blockByID = Dictionary(uniqueKeysWithValues: blocks.map { ($0.id, $0) })
         let rankedTables = analysis.tables
@@ -436,10 +439,11 @@ enum PdfLayoutAnalyzer {
             if !text.isEmpty {
                 parts.append(text)
                 if semanticLines != nil {
-                    semanticCandidates += block.lines.map {
-                        PdfSemanticLineCandidate(text: $0.text, rect: $0.rect,
-                            fontSize: $0.semanticFontSize, role: rolesByID[blockID] ?? .unknown,
-                            lane: semanticLane(blockID), blockID: blockID)
+                    semanticCandidates += block.lines.enumerated().map { index, line in
+                        PdfSemanticLineCandidate(text: line.text, rect: line.rect,
+                            fontSize: line.semanticFontSize, role: rolesByID[blockID] ?? .unknown,
+                            lane: semanticLane(blockID), blockID: blockID,
+                            transitionBefore: index == 0 ? semanticTransition(blockID) : nil)
                     }
                 }
             }
@@ -448,6 +452,33 @@ enum PdfLayoutAnalyzer {
         semanticLines?(semanticCandidates)
         return parts.joined(separator: "\n\n")
             .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Column proximity is insufficient. Require an intact, confident column
+    /// sequence and direct adjacency in the accepted final block order.
+    static func semanticColumnTransitions(layout: PdfPageRegionLayout, readingOrder: PdfReadingOrderResult,
+                                          lanes: [Int: String]) -> [Int: PdfSemanticColumnTransition] {
+        guard !readingOrder.usedFallback, readingOrder.confidence >= 0.80,
+              readingOrder.geometryConflictCount == 0,
+              !readingOrder.removedEdges.contains(where: { $0.reason == .columnSequence }) else { return [:] }
+        let ranks = Dictionary(uniqueKeysWithValues: readingOrder.orderedBlockIDs.enumerated().map { ($0.element, $0.offset) })
+        var result: [Int: PdfSemanticColumnTransition] = [:]
+        for region in layout.regions where region.kind == .columnar && region.confidence >= 0.80 {
+            let columns = region.columns.sorted {
+                readingOrder.writingDirection == .rightToLeft ? $0.rect.minX > $1.rect.minX : $0.rect.minX < $1.rect.minX
+            }
+            for (left, right) in zip(columns, columns.dropFirst()) {
+                let leftIDs = Set(left.blockIDs), rightIDs = Set(right.blockIDs)
+                guard left.confidence >= 0.80, right.confidence >= 0.80,
+                      let from = readingOrder.orderedBlockIDs.last(where: { leftIDs.contains($0) }),
+                      let to = readingOrder.orderedBlockIDs.first(where: { rightIDs.contains($0) }),
+                      let a = ranks[from], let b = ranks[to], a + 1 == b,
+                      let lane = lanes[from] else { continue }
+                result[to] = .init(previousBlockID: from, fromLane: lane,
+                    confidence: min(min(readingOrder.confidence, region.confidence), min(left.confidence, right.confidence)))
+            }
+        }
+        return result
     }
 
     private static func passesSanityChecks(

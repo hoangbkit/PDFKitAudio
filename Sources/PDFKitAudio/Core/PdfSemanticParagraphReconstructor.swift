@@ -12,6 +12,7 @@ enum PdfSemanticParagraphReconstructor {
         let direction: PdfLayoutWritingDirection
         let indents: Set<Int>
         let supportsProse: Bool
+        let sampleCount: Int
     }
 
     private struct Group {
@@ -22,9 +23,14 @@ enum PdfSemanticParagraphReconstructor {
     }
 
     static func elements(page: PdfPageContent, evidence: PdfSemanticPageEvidence?) -> [PdfSemanticElement] {
-        guard let evidence, !evidence.lines.isEmpty else { return page.elements }
+        reconstruct(page: page, evidence: evidence).elements
+    }
+
+    static func reconstruct(page: PdfPageContent, evidence: PdfSemanticPageEvidence?) -> PdfSemanticPageResult {
+        func fallback() -> PdfSemanticPageResult { .init(elements: page.elements, edges: nil) }
+        guard let evidence, !evidence.lines.isEmpty else { return fallback() }
         let lines = evidence.lines
-        guard let texts = text(for: lines, in: page.text) else { return page.elements }
+        guard let texts = text(for: lines, in: page.text) else { return fallback() }
         let laneIndexes = Dictionary(grouping: lines.indices, by: { lines[$0].lane })
         var profiles: [String: Profile] = [:]
         for (lane, indexes) in laneIndexes {
@@ -62,6 +68,7 @@ enum PdfSemanticParagraphReconstructor {
         }
 
         var groups: [Group] = []
+        var columnJoins: [Int: [PdfBoundaryReason]] = [:]
         var current = Group(indexes: [0], preserved: !body(0) && !headings.contains(0),
             heading: headings.contains(0), boundary: nil)
         for index in lines.indices.dropFirst() {
@@ -73,6 +80,9 @@ enum PdfSemanticParagraphReconstructor {
                 decision = .init(decision: .newParagraph, reasons: [.structuralBoundary])
             } else if sameLane, body(previous), body(index), let profile = profiles[lines[index].lane] {
                 decision = boundary(previous: previous, current: index, lines: lines, texts: texts, profile: profile)
+            } else if !sameLane, body(previous), body(index) {
+                decision = columnBoundary(previous: previous, current: index, lines: lines, texts: texts,
+                    profiles: profiles, laneIndexes: laneIndexes)
             } else if sameLane, !body(previous), !body(index),
                       lines[previous].blockID == lines[index].blockID,
                       !lines[index].explicitBreakBefore {
@@ -84,6 +94,7 @@ enum PdfSemanticParagraphReconstructor {
             }
 
             if decision.decision == .continues {
+                if !sameLane { columnJoins[index] = decision.reasons }
                 current.indexes.append(index)
             } else {
                 if decision.decision == .unresolved, !current.heading { current.preserved = true }
@@ -96,7 +107,7 @@ enum PdfSemanticParagraphReconstructor {
         groups.append(current)
 
         do {
-            return try groups.map { group in
+            let elements = try groups.map { group in
                 if group.preserved {
                     let first = lines[group.indexes[0]].range
                     let last = lines[group.indexes.last!].range
@@ -110,6 +121,14 @@ enum PdfSemanticParagraphReconstructor {
                 }
                 var pieces = group.indexes.map { texts[$0] }
                 var discretionaryJoins: Set<Int> = []
+                // The existing cleaner may remove U+00AD as a format control.
+                // Its explicit source cue survives without changing page text.
+                for position in pieces.indices.dropFirst() {
+                    if lines[group.indexes[position - 1]].trailingDiscretionaryHyphen,
+                       pieces[position - 1].last?.isLetter == true, pieces[position].first?.isLetter == true {
+                        discretionaryJoins.insert(position)
+                    }
+                }
                 // Discretionary hyphens are explicit. Hard hyphens are retained.
                 for index in pieces.indices.dropLast() where pieces[index].hasSuffix("\u{00AD}") {
                     if pieces[index].dropLast().last?.isLetter == true,
@@ -120,8 +139,12 @@ enum PdfSemanticParagraphReconstructor {
                 }
                 var value = ""
                 var spans: [PdfSourceSpan] = []
+                var continuations: [PdfSemanticContinuation] = []
                 for (position, index) in group.indexes.enumerated() {
-                    if position > 0, !discretionaryJoins.contains(position) { value += separator(value, pieces[position]) }
+                    if position > 0, !discretionaryJoins.contains(position) { value += PdfSemanticTextJoiner.separator(value, pieces[position]) }
+                    if let reasons = columnJoins[index] {
+                        continuations.append(try PdfSemanticContinuation(outputOffset: value.utf16.count, reasons: reasons))
+                    }
                     let output = try PdfTextRange(location: value.utf16.count, length: pieces[position].utf16.count)
                     spans.append(try PdfSourceSpan(pageIndex: page.pageIndex,
                         sourceRange: lines[index].range, outputRange: output,
@@ -130,11 +153,20 @@ enum PdfSemanticParagraphReconstructor {
                 }
                 let content: PdfSemanticContent = group.heading
                     ? .heading(level: 1, text: value) : .paragraph(text: value)
-                return try PdfSemanticElement(content: content, sourceSpans: spans, leadingBoundary: group.boundary)
+                return try PdfSemanticElement(content: content, sourceSpans: spans,
+                    leadingBoundary: group.boundary, continuations: continuations)
             }
+            func pageEdge(first: Bool) -> PdfSemanticProseEdge? {
+                let index = first ? 0 : lines.count - 1
+                let element = first ? elements.first! : elements.last!
+                guard element.kind == .paragraph, body(index), let profile = profiles[lines[index].lane] else { return nil }
+                return edge(index: index, elementID: element.id, lines: lines, profile: profile, first: first,
+                    allowContinuity: evidence.allowsPageContinuity)
+            }
+            return .init(elements: elements, edges: .init(first: pageEdge(first: true), last: pageEdge(first: false)))
         } catch {
             // A metadata mismatch cannot drop source text or crash a PDF import.
-            return page.elements
+            return fallback()
         }
     }
 
@@ -186,7 +218,44 @@ enum PdfSemanticParagraphReconstructor {
         let typicalIndent = median(indentCandidates.map { leading(lines[$0].rect!) - margin }) ?? 0
         let matching = indentCandidates.filter { abs(leading(lines[$0].rect!) - margin - typicalIndent) <= tolerance * 2 }
         return Profile(height: height, fontSize: font, step: step, margin: margin, width: width,
-            direction: direction, indents: matching.count >= 2 ? Set(matching) : [], supportsProse: supports)
+            direction: direction, indents: matching.count >= 2 ? Set(matching) : [], supportsProse: supports,
+            sampleCount: eligible.count)
+    }
+
+    private static func edge(index: Int, elementID: String, lines: [PdfSemanticPageEvidence.Line],
+                             profile: Profile, first: Bool, allowContinuity: Bool = true) -> PdfSemanticProseEdge {
+        let rect = lines[index].rect!
+        let leading = profile.direction == .rightToLeft ? -rect.maxX : rect.minX
+        let atMargin = abs(leading - profile.margin) <= max(0.001, profile.height * 0.20)
+        let indent = profile.indents.contains(index)
+        return .init(elementID: elementID, hasReliableProfile: allowContinuity && profile.supportsProse && profile.sampleCount >= 3 && profile.step != nil,
+            atMargin: atMargin, paragraphIndent: indent, unexplainedIndent: !atMargin && !indent,
+            fullLine: rect.width >= profile.width * 0.88,
+            ordinaryHeight: rect.height >= profile.height * 0.8 && rect.height <= profile.height * 1.25,
+            fontSize: profile.fontSize.map { Double($0) }, rightToLeft: profile.direction == .rightToLeft,
+            y: Double(first ? rect.minY : rect.maxY), explicitBreak: first && lines[index].explicitBreakBefore,
+            discretionaryHyphen: lines[index].trailingDiscretionaryHyphen)
+    }
+
+    private static func columnBoundary(previous: Int, current: Int, lines: [PdfSemanticPageEvidence.Line],
+                                       texts: [String], profiles: [String: Profile], laneIndexes: [String: [Int]]) -> PdfSemanticBoundary {
+        let reasons: [PdfBoundaryReason] = [.columnTransition, .acceptedReadingOrder]
+        guard let transition = lines[current].transitionBefore, transition.confidence >= 0.80,
+              transition.previousBlockID == lines[previous].blockID, transition.fromLane == lines[previous].lane,
+              laneIndexes[lines[previous].lane]?.last == previous,
+              laneIndexes[lines[current].lane]?.first == current,
+              let a = profiles[lines[previous].lane], let b = profiles[lines[current].lane],
+              let firstPrevious = laneIndexes[lines[previous].lane]?.first,
+              let start = lines[firstPrevious].rect,
+              let end = lines[previous].rect, let incoming = lines[current].rect,
+              abs(start.minY - incoming.minY) <= max(a.height, b.height) * 2,
+              end.minY - incoming.minY >= max(a.height, b.height) * 2 else {
+            return .init(decision: .unresolved, reasons: [.columnTransition, .insufficientEvidence])
+        }
+        return PdfSemanticContinuity.boundary(
+            previous: edge(index: previous, elementID: "", lines: lines, profile: a, first: false),
+            next: edge(index: current, elementID: "", lines: lines, profile: b, first: true),
+            previousText: texts[previous], reasons: reasons)
     }
 
     private static func boundary(previous: Int, current: Int, lines: [PdfSemanticPageEvidence.Line],
@@ -195,7 +264,7 @@ enum PdfSemanticParagraphReconstructor {
         guard coherent(a, b) else {
             return .init(decision: .unresolved, reasons: [.insufficientEvidence])
         }
-        let hyphen = continuationHyphen(texts[previous])
+        let hyphen = lines[previous].trailingDiscretionaryHyphen || continuationHyphen(texts[previous])
         let step = b.minY - a.minY
         let gap = b.minY - a.maxY
         var reasons: [PdfBoundaryReason] = [.physicalLineWrap]
@@ -297,28 +366,10 @@ enum PdfSemanticParagraphReconstructor {
     }
 
     private static func continuationHyphen(_ text: String) -> Bool {
-        guard let last = text.last else { return false }
-        return "-‐‑\u{00AD}".contains(last)
+        PdfSemanticTextJoiner.continuationHyphen(text)
     }
 
     private static func endsSentence(_ text: String) -> Bool {
-        let stripped = text.trimmingCharacters(in: CharacterSet(charactersIn: "\"'’”»)]}"))
-        guard let last = stripped.last, ".!?…。！？".contains(last) else { return false }
-        if stripped.range(of: #"(?i)\b(?:mr|mrs|ms|dr|prof|sr|jr|vs|etc|e\.g|i\.e)\.$"#, options: .regularExpression) != nil { return false }
-        if stripped.range(of: #"(?:\b[A-Za-z]\.)+$"#, options: .regularExpression) != nil { return false }
-        return true
-    }
-
-    private static func separator(_ left: String, _ right: String) -> String {
-        guard let last = left.last, let first = right.first else { return "" }
-        if last.isWhitespace || first.isWhitespace { return "" }
-        if continuationHyphen(left), first.isLetter,
-           left.dropLast().last?.isLetter == true { return "" }
-        func cjk(_ character: Character) -> Bool {
-            character.unicodeScalars.contains { (0x2E80...0x9FFF).contains($0.value)
-                || (0xF900...0xFAFF).contains($0.value) }
-        }
-        if cjk(last) && cjk(first) || "。！？、，".contains(last) && cjk(first) { return "" }
-        return " "
+        PdfSemanticContinuity.endsSentence(text)
     }
 }

@@ -246,6 +246,7 @@ enum PdfChapterBuilder {
         let chunkSize = 25
         var chapters: [PdfChapter] = []
         var order = 0
+        var semanticOwners: [Int: Int] = [:]
 
         for startOffset in stride(from: 0, to: pages.count, by: chunkSize) {
             let endOffset = min(startOffset + chunkSize, pages.count)
@@ -260,9 +261,11 @@ enum PdfChapterBuilder {
                 title: title,
                 range: firstPage.pageIndex...lastPage.pageIndex,
                 order: order,
-                pages: sourcePages
+                pages: sourcePages,
+                elements: []
             ) {
                 chapters.append(chapter)
+                for page in sourcePages { semanticOwners[page.pageIndex] = order }
                 order += 1
             }
         }
@@ -284,14 +287,25 @@ enum PdfChapterBuilder {
             )]
         }
 
-        return chapters
+        // Infer continuity before synthetic navigation grouping. A logical
+        // paragraph belongs to the section containing its first source page.
+        var assigned = Array(repeating: [PdfSemanticElement](), count: chapters.count)
+        for entry in PdfSemanticContentBuilder.entries(from: pages) {
+            if let owner = semanticOwners[entry.startPageIndex] { assigned[owner].append(entry.element) }
+        }
+        return chapters.enumerated().map { index, chapter in
+            PdfChapter(id: chapter.id, title: chapter.title, pageRange: chapter.pageRange, order: chapter.order,
+                plainText: chapter.plainText, htmlPreview: chapter.htmlPreview, confidence: chapter.confidence,
+                isOCRSourced: chapter.isOCRSourced, elements: assigned[index])
+        }
     }
 
     private static func makeChapter(
         title: String,
         range: ClosedRange<Int>,
         order: Int,
-        pages: [PdfPageContent]
+        pages: [PdfPageContent],
+        elements: [PdfSemanticElement]? = nil
     ) -> PdfChapter? {
         let sourcePages = pages.filter { range.contains($0.pageIndex) }
         guard !sourcePages.isEmpty else { return nil }
@@ -307,7 +321,7 @@ enum PdfChapterBuilder {
             htmlPreview: PdfTextCleaner.htmlWrap(text, title: title),
             confidence: averageConfidence(of: sourcePages),
             isOCRSourced: sourcePages.contains { $0.isOCRSourced },
-            elements: PdfSemanticContentBuilder.elements(from: sourcePages)
+            elements: elements ?? PdfSemanticContentBuilder.elements(from: sourcePages)
         )
     }
 

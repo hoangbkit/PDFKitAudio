@@ -257,10 +257,10 @@ public final class PdfParser: Sendable {
         pages = try pages.map { page in
             try control.checkpoint()
             guard let evidence = semanticEvidence.removeValue(forKey: page.pageIndex) else { return page }
-            let elements = PdfSemanticParagraphReconstructor.elements(page: page, evidence: evidence)
+            let reconstructed = PdfSemanticParagraphReconstructor.reconstruct(page: page, evidence: evidence)
             return PdfPageContent(pageIndex: page.pageIndex, nativeText: page.nativeText,
                 text: page.text, extractionSource: page.extractionSource,
-                confidence: page.confidence, elements: elements)
+                confidence: page.confidence, elements: reconstructed.elements, continuityEdges: reconstructed.edges)
         }
         semanticEvidence.removeAll()
 
@@ -275,7 +275,8 @@ public final class PdfParser: Sendable {
                     text: page.text,
                     extractionSource: page.extractionSource,
                     confidence: page.confidence,
-                    elements: page.reconstructedElements
+                    elements: page.reconstructedElements,
+                    continuityEdges: page.continuityEdges
                 )
             }
         }
@@ -373,6 +374,7 @@ public final class PdfParser: Sendable {
 
         var layoutFingerprints: [PdfDocumentLayoutFingerprint] = []
         var semanticCandidates: [PdfSemanticLineCandidate] = []
+        var allowsPageContinuity = false
         let selectedSourceText = selectedText
         if layoutConfiguration.mode != .never, source != .empty {
             // Geometry extraction is page-local and may be more expensive than
@@ -411,9 +413,12 @@ public final class PdfParser: Sendable {
                 selectedText = analyzed.text
                 layoutFingerprints = analyzed.fingerprints
                 semanticCandidates = analyzed.semanticLines
+                allowsPageContinuity = analyzed.readingOrder.confidence >= 0.80
+                    && analyzed.readingOrder.geometryConflictCount == 0 && !analyzed.readingOrder.usedFallback
             } else if source == .native {
                 semanticCandidates = PdfPositionedTextExtractor.semanticCandidates(page: page,
                     lineSelections: nativeLineSelections)
+                allowsPageContinuity = PdfSemanticPageEvidence.hasMonotonicSourceOrder(semanticCandidates)
                 selectedText = PdfPositionedTextExtractor.nativeTextPreservingParagraphs(selectedText,
                     page: page, lineSelections: nativeLineSelections)
             } else if source == .ocr {
@@ -421,6 +426,7 @@ public final class PdfParser: Sendable {
                 semanticCandidates = ordered.map {
                     PdfSemanticLineCandidate(text: $0.text, rect: $0.rect)
                 }
+                allowsPageContinuity = PdfSemanticPageEvidence.hasMonotonicSourceOrder(semanticCandidates)
                 selectedText = PdfParagraphText.restoringBoundaries(in: selectedText,
                     lines: ordered.map(\.text), rects: ordered.map(\.rect))
             }
@@ -449,7 +455,7 @@ public final class PdfParser: Sendable {
             semanticEvidence: layoutConfiguration.mode == .never ? nil : PdfSemanticPageEvidence.capture(
                 text: cleanedText,
                 candidates: PdfSemanticLineCandidate.markingSourceBreaks(semanticCandidates, sourceText: selectedSourceText),
-                cleanup: cleanupConfiguration)
+                cleanup: cleanupConfiguration, allowsPageContinuity: allowsPageContinuity)
         )
     }
 

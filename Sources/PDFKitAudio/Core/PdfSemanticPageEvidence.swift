@@ -1,5 +1,12 @@
 import Foundation
 
+/// Supplied only for a direct transition in an accepted column sequence.
+struct PdfSemanticColumnTransition {
+    let previousBlockID: Int
+    let fromLane: String
+    let confidence: Double
+}
+
 /// Transient page-local text plus geometry. Never stored in the public book.
 struct PdfSemanticLineCandidate {
     let text: String
@@ -8,16 +15,19 @@ struct PdfSemanticLineCandidate {
     let role: PdfLayoutRole
     let lane: String
     let blockID: Int?
+    let transitionBefore: PdfSemanticColumnTransition?
     var explicitBreakBefore: Bool = false
 
     init(text: String, rect: CGRect? = nil, fontSize: CGFloat? = nil,
-         role: PdfLayoutRole = .unknown, lane: String = "source", blockID: Int? = nil) {
+         role: PdfLayoutRole = .unknown, lane: String = "source", blockID: Int? = nil,
+         transitionBefore: PdfSemanticColumnTransition? = nil) {
         self.text = text
         self.rect = rect
         self.fontSize = fontSize
         self.role = role
         self.lane = lane
         self.blockID = blockID
+        self.transitionBefore = transitionBefore
     }
 
     /// Source blank lines are evidence only when the complete line sequence fits.
@@ -48,6 +58,8 @@ struct PdfSemanticPageEvidence {
         let lane: String
         let blockID: Int?
         let explicitBreakBefore: Bool
+        var transitionBefore: PdfSemanticColumnTransition? = nil
+        var trailingDiscretionaryHyphen: Bool = false
     }
 
     struct TextLine {
@@ -57,6 +69,20 @@ struct PdfSemanticPageEvidence {
     }
 
     let lines: [Line]
+    var allowsPageContinuity: Bool = true
+
+    /// Single-lane fallback order must progress vertically with overlapping
+    /// horizontal coverage. A rejected complex layout cannot authorize a join.
+    static func hasMonotonicSourceOrder(_ candidates: [PdfSemanticLineCandidate]) -> Bool {
+        guard candidates.count >= 3 else { return false }
+        let rects = candidates.compactMap(\.rect)
+        guard rects.count == candidates.count, rects.allSatisfy({ !$0.isNull && $0.minX.isFinite && $0.minY.isFinite && $0.width.isFinite && $0.height.isFinite && $0.width > 0 && $0.height > 0 }) else { return false }
+        return zip(rects, rects.dropFirst()).allSatisfy { a, b in
+            let overlap = min(a.maxX, b.maxX) - max(a.minX, b.minX)
+            return b.minY > a.minY && b.minY >= a.maxY - min(a.height, b.height) * 0.35
+                && overlap >= min(a.width, b.width) * 0.5
+        }
+    }
 
     static func textLines(_ text: String) -> [TextLine] {
         // CR/CRLF have already been normalized by the page cleaner.
@@ -72,7 +98,7 @@ struct PdfSemanticPageEvidence {
     }
 
     static func capture(text: String, candidates: [PdfSemanticLineCandidate],
-                        cleanup: PdfCleanupConfiguration) -> Self? {
+                        cleanup: PdfCleanupConfiguration, allowsPageContinuity: Bool = true) -> Self? {
         let actual = textLines(text)
         guard !actual.isEmpty, !candidates.isEmpty else { return nil }
         var result: [Line] = []
@@ -95,11 +121,14 @@ struct PdfSemanticPageEvidence {
                 // It remains readable preserved content rather than a fake baseline.
                 rect: count == 1 ? first.rect : nil, fontSize: first.fontSize,
                 role: first.role, lane: first.lane, blockID: first.blockID,
-                explicitBreakBefore: first.explicitBreakBefore))
+                explicitBreakBefore: first.explicitBreakBefore,
+                transitionBefore: count == 1 ? first.transitionBefore : nil,
+                trailingDiscretionaryHyphen: candidates[nextCandidate + count - 1].text
+                    .trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("\u{00AD}")))
             nextCandidate += count
         }
         guard nextCandidate == candidates.count else { return nil }
-        return Self(lines: result)
+        return Self(lines: result, allowsPageContinuity: allowsPageContinuity)
     }
 
     func removingLines(_ removed: Set<Int>, from oldText: String, newText: String) -> Self? {
@@ -111,8 +140,10 @@ struct PdfSemanticPageEvidence {
             guard (try? old.range.substring(in: oldText)) == new.text else { return nil }
             remapped.append(Line(range: new.range, physicalIndex: new.index,
                 rect: old.rect, fontSize: old.fontSize, role: old.role, lane: old.lane,
-                blockID: old.blockID, explicitBreakBefore: old.explicitBreakBefore))
+                blockID: old.blockID, explicitBreakBefore: remapped.isEmpty ? false : old.explicitBreakBefore,
+                transitionBefore: old.transitionBefore,
+                trailingDiscretionaryHyphen: old.trailingDiscretionaryHyphen))
         }
-        return Self(lines: remapped)
+        return Self(lines: remapped, allowsPageContinuity: allowsPageContinuity)
     }
 }

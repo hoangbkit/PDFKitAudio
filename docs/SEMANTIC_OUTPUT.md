@@ -1,9 +1,10 @@
-# Semantic output — passes 1–2
+# Semantic output — passes 1–3
 
 Issue [#9](https://github.com/hoangbkit/PDFKitAudio/issues/9) adds document structure
 for Swift apps that display extracted content and handle their own TTS chunking.
 Pass 1 establishes models and compatible accessors. Pass 2 reconstructs supported
-same-page prose. Speech segments, exporters and demo changes remain separate work.
+same-page prose. Pass 3 adds supported page/column joins and synthetic-section
+ownership. Speech segments, exporters and demo changes remain separate work.
 
 ## Swift API
 
@@ -16,6 +17,8 @@ same-page prose. Speech segments, exporters and demo changes remain separate wor
   text, captions, footnotes, page running matter, and unclassified preserved content.
 - `PdfSemanticBoundary`: `continues`, `newParagraph` or `unresolved`, with typed
   evidence reasons. These are decisions, not confidence probabilities.
+- `PdfSemanticContinuation`: a supported join inside an element, at the incoming
+  text's UTF-16 `outputOffset`, with reasons such as page/column transition.
 - `PdfSourceSpan` / `PdfTextRange`: interval attribution to cleaned page text.
 
 All new document/content/range values conform to `Codable`, `Hashable` and
@@ -62,7 +65,7 @@ Native semantic font sizes are weighted by non-whitespace run length, separately
 from legacy layout style hints. Typographic headings are currently level 1;
 heading hierarchy is not inferred.
 
-Conflicting evidence, inset content, lane changes and unsupported structural roles
+Conflicting evidence, inset content, unvalidated lane changes and unsupported structural roles
 remain preserved content. Code/list/formula cues and short verse are conservative
 barriers, not comprehensive genre recognition. Long verse, sparse pages, unusual
 typography, rotated native fast-path pages and ambiguous layouts may remain
@@ -72,8 +75,8 @@ guarantee that every visual paragraph is reconstructed correctly.
 If geometry is unavailable or its complete sequence cannot be aligned exactly to
 cleaned selected text, the whole page remains one `preservedContent` element.
 Existing single/double newlines alone never prove a semantic paragraph. `.never`
-does not capture geometry and keeps the whole-page projection. Page/column joining
-is deferred. Page transitions carry `unresolved` decisions. Gaps in retained source page indexes
+does not capture geometry and keeps the whole-page projection. Unsupported page
+transitions carry `unresolved` decisions. Gaps in retained source page indexes
 also carry `missingOrEmptyPage`; this distinguishes an uncertain gap from direct
 adjacency. Whitespace-only pages remain excluded by the existing chapter policy.
 
@@ -92,6 +95,63 @@ Existing parser text, `.never`, TOC navigation, canonical
 Books manually initialized with chapter text preserve their own chapter content;
 the new API does not rebuild it from potentially inconsistent manually supplied
 page values.
+
+## Page and column continuity
+
+Page-local elements remain source-local fragments. Consume chapter/document
+elements for complete supported logical paragraphs. Cross-page joins are evaluated
+after document cleanup, only between directly adjacent source pages and directly
+adjacent body paragraphs. No intervening heading, list, footnote, preserved region
+or empty page is skipped. Real TOC and detected chapter ranges are assembled
+independently and cannot be bridged.
+
+Each edge needs an independent local prose profile with at least three eligible
+lines and a measured spacing baseline, ordinary edge height and compatible writing
+direction. Known native body font sizes must agree within 15%. Body margins are
+compared relative to each local profile, allowing mirrored margins and changed page
+dimensions. The outgoing line must reach the lower page region (bottom at least
+65% down the page), and incoming prose must start in the upper region (at most
+35% down). Large blank page tails, sparse profiles and uncertain order abstain.
+
+A full outgoing line (at least 88% of local typical width) and a margin-aligned
+incoming line support a wrap even after a period. A learned incoming paragraph
+indent establishes a new paragraph; a conflicting hyphen abstains. A short completed
+outgoing line supports separation, while a short incomplete line stays unresolved.
+These thresholds define conservative covered cases, not a calibrated accuracy
+guarantee. Flush-left paragraphs with no distinguishing cues can remain ambiguous.
+
+Column transitions additionally require at least 0.80 reading-order/region/column
+confidence, no geometry conflict/fallback, an intact column sequence and direct
+adjacency in final order. Profiles must start at compatible vertical positions and
+the transition must actually return upward from the lane end to the next lane start.
+Side-by-side proximity alone is insufficient. Structural/inset regions remain
+barriers. RTL sequences follow accepted RTL order.
+
+When page-edge decisions remain unresolved, document assembly marks affected prose
+as `preservedContent`, keeping its already established page-local wrap normalization
+and attribution. The canonical page text retains its original selected structure.
+This distinction prevents uncertain fragments from claiming complete paragraphs.
+
+Internal joins use `element.continuations`; `leadingBoundary` still describes only
+the boundary before the element. Continuation offsets are validated UTF-16 positions
+in element text, after any inserted separator and before incoming content. Joined
+elements get deterministic IDs from their complete content, spans and decisions.
+
+## Synthetic sections
+
+Fallback sections remain legacy navigation groups of 25 source pages. Semantic
+continuity is decided over the complete ordered document before assigning elements.
+A paragraph belongs exactly once to the section containing its first source page.
+A paragraph starting on page index 24 can therefore include index 25 in the first
+section; subsequent elements starting on index 25 belong to the next section.
+
+`PdfChapter.pageRange`, IDs, legacy text/previews, confidence and OCR flags retain
+their existing navigation/text contracts in this pass. For semantic attribution use
+`chapter.semanticContent.sourcePageIndexes` and element spans, which may extend
+beyond that legacy range. Two sections may reference different ranges of one page.
+If a single paragraph covers an entire later section, that section's semantic
+elements are empty; it remains available for legacy navigation. Conversion/container
+policies and parser-derived chapter text are implemented in pass 4.
 
 ## Source spans
 
@@ -115,19 +175,28 @@ unattributed gaps.
 
 Reconstruction maps physical lines sequentially, rather than searching for repeated
 text. Compact ranges/geometry are rebased after document header/footer cleanup
-using the exact removed line indexes, then released after reconstruction. Page
+using the exact removed line indexes, then released after reconstruction. Only
+compact scalar edge profiles remain for chapter assembly. Page
 cleanup that combines multiple physical lines has no reliable single-line box;
 that segment stays conservative. Hard wrap hyphens are retained by the semantic
 joiner; the existing page-local cleanup policy still runs before it. Disabling
 `retainNativeText` keeps semantic content and cleaned-text attribution.
 
+Discretionary U+00AD cues are captured before cleanup even if the existing cleaner
+removes the marker. A supported word continuation then joins without a space;
+canonical cleaned-page text is unchanged. Remaining explicit soft hyphens are removed
+only at supported letter-to-letter joins. Hard hyphens stay intact. Source/output
+spans are rebased when trimming a remaining marker and when appending incoming text;
+inserted spaces remain unmapped.
+
 ## Persistence
 
 Encode/decode `PdfSemanticDocument` using Swift's Codable APIs. The envelope
 contains `schemaVersion: 1`; unsupported versions are rejected. Invalid decoded
-ranges, page indexes, heading levels and element output ranges also fail instead
+ranges, page indexes, heading levels, continuation offsets and element output ranges also fail instead
 of bypassing initializer invariants. A missing source span means unknown
 attribution, not an inferred page range.
+Earlier version-1 records without `continuations` decode with an empty array.
 
 Codable stores this document projection, not `PdfBook`, page images or PDFKit
 objects. Retain the source PDF/page text separately when source lookups are needed.
@@ -136,7 +205,7 @@ objects. Retain the source PDF/page text separately when source lookups are need
 
 1. **Implemented:** types, spans, boundary decisions, persistence and compatibility.
 2. **Implemented:** same-page paragraph recovery, local typography and inline-emphasis safeguards.
-3. Cross-page/column continuity, cleanup-aware mapping and synthetic sections.
+3. **Implemented:** supported cross-page/column continuity, cleanup-aware mapping and synthetic sections.
 4. Shared text/Markdown/HTML conversion with element filters and title options.
 5. Rich shared macOS/iOS demo with source inspection and conversion previews.
 6. End-to-end correctness, compatibility and resource review.

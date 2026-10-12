@@ -11,8 +11,9 @@ public struct PdfChapter: Identifiable, Hashable, Sendable {
     public let confidence: Double
     public let isOCRSourced: Bool
 
-    /// Ordered document content, independent of TTS segmentation. Pass 1 parser
-    /// output is preserved page text; unknown boundaries remain unresolved.
+    /// Ordered document content, independent of TTS segmentation. Supported
+    /// paragraphs may span pages. Synthetic sections own them by starting page;
+    /// use `semanticContent.sourcePageIndexes` for exact semantic attribution.
     public let elements: [PdfSemanticElement]
 
     public var semanticContent: PdfSemanticChapter {

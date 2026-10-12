@@ -78,6 +78,7 @@ public enum PdfBoundaryReason: String, Codable, Hashable, Sendable {
     case indentation, spacing, style, structuralBoundary, explicitParagraph
     case textualContinuation
     case lineExtent
+    case acceptedReadingOrder
 }
 
 /// Describes the boundary immediately before an element in reading order.
@@ -92,6 +93,27 @@ public struct PdfSemanticBoundary: Hashable, Codable, Sendable {
     }
 }
 
+/// A supported join inside an element, at the incoming text's UTF-16 offset.
+/// The decision is always `continues`; it does not describe the leading boundary.
+public struct PdfSemanticContinuation: Hashable, Codable, Sendable {
+    public let outputOffset: Int
+    public let reasons: [PdfBoundaryReason]
+
+    public init(outputOffset: Int, reasons: [PdfBoundaryReason] = []) throws {
+        _ = try PdfTextRange(location: outputOffset, length: 0)
+        self.outputOffset = outputOffset
+        self.reasons = reasons
+    }
+
+    private enum CodingKeys: String, CodingKey { case outputOffset, reasons }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(outputOffset: values.decode(Int.self, forKey: .outputOffset),
+            reasons: values.decode([PdfBoundaryReason].self, forKey: .reasons))
+    }
+}
+
 /// One immutable ordered element and its attribution to cleaned source pages.
 ///
 /// Spans stay in caller/source order; inserted whitespace may be unmapped and
@@ -102,6 +124,7 @@ public struct PdfSemanticElement: Identifiable, Hashable, Codable, Sendable {
     public let content: PdfSemanticContent
     public let sourceSpans: [PdfSourceSpan]
     public let leadingBoundary: PdfSemanticBoundary?
+    public let continuations: [PdfSemanticContinuation]
 
     public var kind: PdfElementKind { content.kind }
     public var text: String { content.text }
@@ -114,15 +137,27 @@ public struct PdfSemanticElement: Identifiable, Hashable, Codable, Sendable {
         sourceSpans: [PdfSourceSpan] = [],
         leadingBoundary: PdfSemanticBoundary? = nil
     ) throws {
+        try self.init(id: id, content: content, sourceSpans: sourceSpans,
+            leadingBoundary: leadingBoundary, continuations: [])
+    }
+
+    public init(id: String? = nil, content: PdfSemanticContent,
+                sourceSpans: [PdfSourceSpan] = [], leadingBoundary: PdfSemanticBoundary? = nil,
+                continuations: [PdfSemanticContinuation]) throws {
         if case let .heading(level, _) = content, level < 1 {
             throw PdfSemanticError.invalidHeadingLevel
         }
         for span in sourceSpans {
             _ = try span.outputRange.stringRange(in: content.text)
         }
+        for continuation in continuations {
+            _ = try PdfTextRange(location: continuation.outputOffset, length: 0)
+                .stringRange(in: content.text)
+        }
         self.content = content
         self.sourceSpans = sourceSpans
         self.leadingBoundary = leadingBoundary
+        self.continuations = continuations
 
         var components = content.identityComponents
         components.append(String(sourceSpans.count))
@@ -133,11 +168,18 @@ public struct PdfSemanticElement: Identifiable, Hashable, Codable, Sendable {
         }
         components += [leadingBoundary?.decision.rawValue ?? "unspecified"]
         components += leadingBoundary?.reasons.map(\.rawValue) ?? []
+        if !continuations.isEmpty {
+            components += ["continuations", String(continuations.count)]
+            for continuation in continuations {
+                components += [String(continuation.outputOffset), String(continuation.reasons.count)]
+                components += continuation.reasons.map(\.rawValue)
+            }
+        }
         self.id = id ?? PdfStableIdentifier.make(prefix: "element", components: components)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, content, sourceSpans, leadingBoundary
+        case id, content, sourceSpans, leadingBoundary, continuations
     }
 
     public init(from decoder: Decoder) throws {
@@ -146,7 +188,8 @@ public struct PdfSemanticElement: Identifiable, Hashable, Codable, Sendable {
             id: values.decode(String.self, forKey: .id),
             content: values.decode(PdfSemanticContent.self, forKey: .content),
             sourceSpans: values.decode([PdfSourceSpan].self, forKey: .sourceSpans),
-            leadingBoundary: values.decodeIfPresent(PdfSemanticBoundary.self, forKey: .leadingBoundary)
+            leadingBoundary: values.decodeIfPresent(PdfSemanticBoundary.self, forKey: .leadingBoundary),
+            continuations: values.decodeIfPresent([PdfSemanticContinuation].self, forKey: .continuations) ?? []
         )
     }
 }

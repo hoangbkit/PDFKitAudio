@@ -216,7 +216,7 @@ Parsed output models are immutable and Sendable. Generated page, TOC, chapter, a
 
 `PdfChapter.htmlPreview` remains an escaped, immutable convenience representation derived during chapter construction. Canonical selected text and page provenance remain the source of truth.
 
-### Typed semantic output (issue #9, passes 1–2)
+### Typed semantic output (issue #9, passes 1–3)
 
 Swift apps can access `page.elements`, `chapter.elements`,
 `chapter.semanticContent`, and `book.semanticDocument` directly. The new value
@@ -231,7 +231,16 @@ conflicting evidence remains `unresolved` with source line structure preserved.
 Clear typography can identify a heading at level 1. Unsupported regions and
 missing/mismatched geometry fall back to `preservedContent`.
 
-Page and column transitions remain unresolved in this pass. `.never` and manually
+**Pass 3 adds supported page and column continuity.** Full outgoing prose and a
+compatible incoming margin can form one logical paragraph across adjacent pages.
+Column joins additionally require a validated direct reading-order transition.
+Real chapters, learned paragraph indents, missing pages and unsupported content
+remain barriers. Join offsets/reasons and all contributing source spans are kept.
+
+Use chapter/document elements for logical paragraphs: `page.elements` describes
+page-local content. Synthetic sections assign a continued paragraph to its starting
+section, even across pages 25→26. Existing 25-page navigation ranges remain intact;
+semantic source indexes may extend beyond them. `.never` and manually
 created pages retain the conservative whole-page projection. Manually created
 legacy chapters preserve their text without fabricated page-level attribution.
 
@@ -249,8 +258,8 @@ let restored = try JSONDecoder().decode(PdfSemanticDocument.self, from: saved)
 
 Existing selected page text, `plainText`, `htmlPreview`, `allPlainText(separator:)`,
 chapter identities/navigation, and TTS helpers retain their current behavior.
-Cross-page/column continuity, text/Markdown/HTML conversion options and the rich
-demo are subsequent passes. Compare `page.elements` separately when assessing
+Text/Markdown/HTML conversion options and the rich demo are subsequent passes.
+Compare `page.elements` separately when assessing
 semantic differences: page equality/hash retain the canonical text/provenance
 contract. See [the semantic API contract](docs/SEMANTIC_OUTPUT.md) for mapping,
 limitations, persistence and pass boundaries.
