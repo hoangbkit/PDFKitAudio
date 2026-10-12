@@ -160,8 +160,9 @@ final class PdfSemanticContinuityTests: XCTestCase {
         XCTAssertFalse(chapters[1].elements.contains { $0.id == crossing.id })
         XCTAssertTrue(chapters[0].semanticContent.sourcePageIndexes.contains(25))
         XCTAssertTrue(chapters[1].semanticContent.sourcePageIndexes.contains(25))
-        XCTAssertEqual(chapters[0].plainText, pages.prefix(25).map(\.text).joined(separator: "\n\n"))
-        XCTAssertEqual(chapters[1].plainText, pages.suffix(2).map(\.text).joined(separator: "\n\n"))
+        let prefix = pages.prefix(24).map(\.text).joined(separator: "\n") + "\n" + incoming.joined(separator: " ")
+        XCTAssertEqual(chapters[0].plainText, prefix + "\n\n" + (outgoing + incoming).joined(separator: " "))
+        XCTAssertEqual(chapters[1].plainText, incoming.joined(separator: " ") + "\n" + incoming.joined(separator: " "))
         try assertAttribution(chapters.flatMap(\.elements), pages: pages)
         XCTAssertEqual(chapters.flatMap(\.elements), PdfSemanticContentBuilder.elements(from: pages))
     }
@@ -174,6 +175,8 @@ final class PdfSemanticContinuityTests: XCTestCase {
         XCTAssertEqual(chapters[0].elements.count, 1)
         XCTAssertEqual(chapters[0].elements[0].sourcePageIndexes, Array(0..<26))
         XCTAssertTrue(chapters[1].elements.isEmpty)
+        XCTAssertTrue(chapters[1].plainText.isEmpty)
+        XCTAssertFalse(chapters[1].htmlPreview.contains("<section"))
         XCTAssertEqual(chapters[0].elements[0].text, Array(repeating: outgoing[0], count: 650).joined(separator: " "))
         try assertAttribution(chapters.flatMap(\.elements), pages: pages)
     }

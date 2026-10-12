@@ -1,10 +1,11 @@
-# Semantic output — passes 1–3
+# Semantic output — passes 1–4
 
 Issue [#9](https://github.com/hoangbkit/PDFKitAudio/issues/9) adds document structure
 for Swift apps that display extracted content and handle their own TTS chunking.
 Pass 1 establishes models and compatible accessors. Pass 2 reconstructs supported
 same-page prose. Pass 3 adds supported page/column joins and synthetic-section
-ownership. Speech segments, exporters and demo changes remain separate work.
+ownership. Pass 4 adds shared configurable conversion and adopts it for parser
+chapter text/previews. Speech segmentation remains app-owned; the rich demo is next.
 
 ## Swift API
 
@@ -83,15 +84,19 @@ adjacency. Whitespace-only pages remain excluded by the existing chapter policy.
 The legacy `PdfChapter` initializer still works. Without explicit `elements`, it
 preserves supplied `plainText` as unclassified content **without source spans**:
 a chapter's page envelope cannot identify which characters came from which page.
-An explicit empty array remains empty. Supplying elements does not rewrite legacy
-`plainText`, `htmlPreview`, metrics, IDs or TTS behavior; callers supplying both
-representations are responsible for keeping them consistent in this initial API.
+An explicit empty array remains empty. Manual initializers do not rewrite supplied
+`plainText`, `htmlPreview`, metrics or IDs; callers supplying both representations
+are responsible for keeping them consistent. Conversion methods use the semantic
+content independently of those manually supplied strings.
 Chapter equality/hash continue to use the existing chapter identity.
 Page equality/hash continue to compare canonical text/provenance fields; compare
 `elements` or `semanticDocument` explicitly to inspect semantic changes.
 
-Existing parser text, `.never`, TOC navigation, canonical
-`allPlainText(separator:)` overrides and audiobook APIs retain their behavior.
+Canonical page text, `.never` layout behavior, TOC navigation and
+`allPlainText(separator:)` overrides retain their contracts. Parser-produced chapter
+text/previews now use the conversion policy below. Existing TTS algorithms are
+unchanged; chapter helpers receive corrected chapter text. Page-based audiobook
+helpers still use their existing canonical page input/provenance policy.
 Books manually initialized with chapter text preserve their own chapter content;
 the new API does not rebuild it from potentially inconsistent manually supplied
 page values.
@@ -145,13 +150,106 @@ A paragraph belongs exactly once to the section containing its first source page
 A paragraph starting on page index 24 can therefore include index 25 in the first
 section; subsequent elements starting on index 25 belong to the next section.
 
-`PdfChapter.pageRange`, IDs, legacy text/previews, confidence and OCR flags retain
-their existing navigation/text contracts in this pass. For semantic attribution use
+`PdfChapter.pageRange` and IDs retain their navigation contracts. For semantic attribution use
 `chapter.semanticContent.sourcePageIndexes` and element spans, which may extend
 beyond that legacy range. Two sections may reference different ranges of one page.
 If a single paragraph covers an entire later section, that section's semantic
-elements are empty; it remains available for legacy navigation. Conversion/container
-policies and parser-derived chapter text are implemented in pass 4.
+elements and converted chapter text are empty; it remains available for navigation.
+Exports omit empty sections, including their generated titles. Confidence/OCR flags
+use exact contributing source pages when available; empty/unattributed content
+retains the original navigation-page quality metadata.
+
+## Shared conversion API
+
+`toPlainText(options:)`, `toMarkdown(options:)` and `toHTML(options:)` are available
+on `PdfSemanticChapter`, `PdfSemanticDocument`, `PdfChapter` and `PdfBook`.
+They all use one filtered traversal of the completed semantic representation.
+No converter runs extraction, OCR or another paragraph inference pass.
+
+```swift
+let options = PdfConversionOptions(
+    elementFilter: .excluding([.footnote, .pageHeader, .pageFooter]),
+    includeChapterTitles: false
+)
+let text = book.toPlainText(options: options)
+let markdown = book.toMarkdown(options: options)
+let html = book.toHTML(options: .init(
+    elementFilter: .only([.paragraph, .heading]),
+    includeChapterTitles: true,
+    html: .init(format: .document, includesDefaultStyles: true)
+))
+```
+
+`PdfElementFilter` is `.all`, `.only(Set<PdfElementKind>)` or
+`.excluding(Set<PdfElementKind>)`; there are no competing include/exclude lists.
+Defaults are `.all`, `includeChapterTitles: false`, and HTML `.fragment` with
+`includesDefaultStyles: false`. Options/filter values are `Codable`, `Hashable`
+and `Sendable`. Sets are membership filters; model array order remains authoritative.
+Filtering never changes text, kinds, IDs, joins, boundary decisions or source spans.
+It cannot restore text already removed by extraction/cleanup.
+
+| Content | Plain text | Markdown | HTML |
+| --- | --- | --- | --- |
+| Paragraph | Text; distinct paragraphs separated by blank lines | Escaped literal text | `p` |
+| Heading | Text | ATX heading, levels 1–6 | `h1`–`h6`; deeper original level retained in an attribute |
+| List item | Supplied marker, or `•` | Decimal ordered marker or `-` | Flat `ol`/`ul`, preserving explicit numeric values |
+| Code | Exact text | Collision-safe fence with a validated optional language | Escaped `pre`/`code` |
+| Poetry | Intentional line structure | Fenced `text` | `pre.poetry` |
+| Table/formula | Preserved text | Fenced `text` | `pre.table` / `pre.formula`; no grid or math syntax inferred |
+| Caption/footnote/running matter | Text without generated labels | Escaped literal text | Caption `p`, footnote `aside`, running-matter `div` |
+| Preserved content | Text with source line structure | Fenced `text` | `pre.preserved-content`, with available boundary metadata |
+
+Plain text uses a single newline at unresolved/preserved fragment boundaries,
+not a guessed blank-line paragraph break. Explicit structural boundaries use blank
+lines, and distinct typed paragraphs always remain separate, including after filters
+remove intervening content. Confirmed relationships between separate non-paragraph
+structures can use a single newline; they are never concatenated into a new element.
+Literal leading/trailing whitespace inside nonempty content is retained. Empty or
+whitespace-only elements and their empty containers are omitted.
+
+Lists are flat because the current model has no nesting/grid containers. Consecutive
+surviving items group by ordered/unordered marker type. Filtered/empty intervening
+elements break containers. Common bullet markers normalize to bullets; decimal
+markers normalize to decimal counters in Markdown/HTML. Other markers remain literal
+item prefixes. Plain text retains the supplied marker; item text is the body and
+must not duplicate the separately supplied marker. Markdown readers may renumber
+nonsequential ordered markers; HTML retains explicit values. An inert generated
+comment separates otherwise mergeable Markdown list containers across filtered gaps
+or chapters.
+
+Markdown escapes literal markup, HTML/entity introducers and line-start block
+markers. Leading indentation in ordinary text uses numeric entities to avoid
+accidentally creating a code block. Explicit ordinary-text breaks use generated
+`<br>` tags; heading breaks stay on one ATX source line. Markdown line endings are
+LF. Code/text fences exceed the longest source backtick run. Language hints must be
+1–64 ASCII letters/digits or `_+.-`; invalid hints are omitted. Fences necessarily
+add the separating line ending before their closing delimiter.
+
+HTML escapes source text, titles, IDs and marker text. Ordinary text breaks use
+`br`; preformatted content retains its literal whitespace. Nonempty chapters use
+`section` containers with escaped chapter IDs. The optional static CSS is scoped
+to `.pdfkit-audio`; there are no scripts, network assets or caller CSS interpolation.
+Full-document mode provides a UTF-8 document shell and escaped head title. With an
+empty selection, plain text, Markdown and HTML fragments are empty; explicitly
+requested full HTML still returns its document shell, without empty sections/lists.
+
+Chapter titles are metadata independent of element filters. Opting in adds a title
+only to nonempty retained sections. Case/whitespace-equivalent retained headings
+already represent it; a first retained preserved element beginning with the same
+source title line also suppresses the generated title. Source text is never removed
+or reclassified for title deduplication. Document titles only populate the HTML head;
+they are not implicitly inserted into body text.
+
+Parser-produced `chapter.plainText` uses all elements with generated titles disabled.
+`htmlPreview` uses all elements, titles enabled, full-document HTML and default
+styles. Supported physical/page/column wraps therefore reach chapter-based app
+consumers as continuous text. Unresolved fragments retain their conservative
+presentation. `.never` supplies preserved source content through the same converters;
+its canonical page text stays unchanged, while chapter presentation may differ from
+the old page-joined string. IDs are seeded from the original canonical navigation
+text, preserving identity across this presentation change. Chapter word metrics
+derive from corrected chapter text; whole-book canonical page metrics retain their
+existing policy.
 
 ## Source spans
 
@@ -161,7 +259,7 @@ policies and parser-derived chapter text are implemented in pass 4.
 - `outputRange` indexes this element's `text`.
 
 They are not glyph indexes, raw `nativeText` indexes, Swift Character offsets or
-offsets in exported Markdown/HTML. Use `PdfTextRange.substring(in:)` rather than
+offsets in exported plain text/Markdown/HTML or `chapter.plainText`. Use `PdfTextRange.substring(in:)` rather than
 indexing a String by integer. It rejects out-of-bounds and invalid Unicode ranges.
 `span.sourceText(in: page)` also checks that the supplied page index matches.
 Source bounds cannot be checked until the corresponding page is supplied.
@@ -206,7 +304,7 @@ objects. Retain the source PDF/page text separately when source lookups are need
 1. **Implemented:** types, spans, boundary decisions, persistence and compatibility.
 2. **Implemented:** same-page paragraph recovery, local typography and inline-emphasis safeguards.
 3. **Implemented:** supported cross-page/column continuity, cleanup-aware mapping and synthetic sections.
-4. Shared text/Markdown/HTML conversion with element filters and title options.
+4. **Implemented:** shared text/Markdown/HTML conversion, filters/title options and parser chapter integration.
 5. Rich shared macOS/iOS demo with source inspection and conversion previews.
 6. End-to-end correctness, compatibility and resource review.
 

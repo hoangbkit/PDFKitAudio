@@ -251,7 +251,7 @@ final class PdfSemanticParagraphTests: XCTestCase {
             XCTAssertEqual(book.pages[0].elements.map(\.kind), [.paragraph, .paragraph])
             XCTAssertEqual(book.pages[0].elements.map(\.text), [prose.prefix(3).joined(separator: " "), prose.suffix(3).joined(separator: " ")])
             XCTAssertEqual(book.chapters[0].elements, book.pages[0].elements)
-            XCTAssertEqual(book.chapters[0].plainText, book.pages[0].text)
+            XCTAssertEqual(book.chapters[0].plainText, prose.prefix(3).joined(separator: " ") + "\n\n" + prose.suffix(3).joined(separator: " "))
             XCTAssertTrue(book.allPlainText().contains("\n"))
             try assertExactMapping((book.pages[0], book.pages[0].elements))
             XCTAssertEqual(try parser.parse(data: data).semanticDocument, book.semanticDocument)

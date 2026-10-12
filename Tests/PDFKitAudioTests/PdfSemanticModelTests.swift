@@ -168,7 +168,7 @@ final class PdfSemanticModelTests: XCTestCase {
             chapters: chapters, toc: [], cover: nil, fileURL: nil)
         XCTAssertEqual(book.semanticDocument.chapters.map(\.elements), [elements])
         XCTAssertEqual(book.allPlainText(separator: " / "), "First\npage. / Second page.")
-        XCTAssertEqual(chapters[0].plainText, "First\npage.\n\nSecond page.")
+        XCTAssertEqual(chapters[0].plainText, "First\npage.\nSecond page.")
     }
 
     func testLongPreservedContentIsNotSpeechChunked() {

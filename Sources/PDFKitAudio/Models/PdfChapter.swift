@@ -1,12 +1,16 @@
 import Foundation
 
-/// Immutable audiobook chapter derived from canonical PDF pages.
+/// Immutable chapter with logical content and canonical navigation identity.
 public struct PdfChapter: Identifiable, Hashable, Sendable {
     public let id: String
     public let title: String
     public let pageRange: ClosedRange<Int>
     public let order: Int
+    /// Parser output uses semantic conversion with all elements and no generated
+    /// metadata title. Manual initializers retain the supplied string.
     public let plainText: String
+    /// Parser output uses a complete styled HTML document with chapter titles
+    /// enabled and duplicate titles suppressed. Manual strings remain unchanged.
     public let htmlPreview: String
     public let confidence: Double
     public let isOCRSourced: Bool

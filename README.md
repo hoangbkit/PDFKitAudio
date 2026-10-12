@@ -216,7 +216,7 @@ Parsed output models are immutable and Sendable. Generated page, TOC, chapter, a
 
 `PdfChapter.htmlPreview` remains an escaped, immutable convenience representation derived during chapter construction. Canonical selected text and page provenance remain the source of truth.
 
-### Typed semantic output (issue #9, passes 1–3)
+### Typed semantic output (issue #9, passes 1–4)
 
 Swift apps can access `page.elements`, `chapter.elements`,
 `chapter.semanticContent`, and `book.semanticDocument` directly. The new value
@@ -256,9 +256,28 @@ let saved = try JSONEncoder().encode(document)
 let restored = try JSONDecoder().decode(PdfSemanticDocument.self, from: saved)
 ```
 
-Existing selected page text, `plainText`, `htmlPreview`, `allPlainText(separator:)`,
-chapter identities/navigation, and TTS helpers retain their current behavior.
-Text/Markdown/HTML conversion options and the rich demo are subsequent passes.
+**Pass 4 adds shared text, Markdown and HTML conversion.** Defaults include all
+retained elements, omit generated chapter titles and return unstyled HTML fragments.
+Filters never change the model or merge separate paragraphs.
+
+```swift
+let body = book.toPlainText(options: .init(elementFilter: .only([.paragraph])))
+let markdown = chapter.toMarkdown(options: .init(
+    elementFilter: .excluding([.footnote, .pageHeader, .pageFooter])
+))
+let html = chapter.toHTML(options: .init(
+    includeChapterTitles: true,
+    html: .init(format: .document, includesDefaultStyles: true)
+))
+```
+
+These methods also exist on `PdfSemanticChapter` and `PdfSemanticDocument`.
+Parser-produced `chapter.plainText` now uses semantic text with all elements and
+no generated title; `htmlPreview` uses complete styled HTML with duplicate titles
+suppressed. Manual chapter initializers retain their supplied strings. Canonical
+page text, `allPlainText(separator:)`, chapter IDs/navigation and legacy TTS algorithms
+retain their contracts. Existing chapter-based consumers receive the corrected text.
+The rich demo and final review remain subsequent passes.
 Compare `page.elements` separately when assessing
 semantic differences: page equality/hash retain the canonical text/provenance
 contract. See [the semantic API contract](docs/SEMANTIC_OUTPUT.md) for mapping,

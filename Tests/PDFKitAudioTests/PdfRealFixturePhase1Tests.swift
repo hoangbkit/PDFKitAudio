@@ -157,7 +157,10 @@ final class PdfRealFixturePhase1Tests: XCTestCase {
             let book = try await PdfParser(configuration: PdfParserConfiguration())
                 .parseAsync(at: fixtureURL(name))
             XCTAssertEqual(book.allPlainText(), expected, name)
-            XCTAssertEqual(book.chapters.map(\.plainText).joined(separator: "\n\n"), expected, name)
+            // Chapter conversion intentionally normalizes supported wraps;
+            // canonical output above remains byte-exact. Keep exact word order.
+            XCTAssertEqual(book.chapters.map(\.plainText).joined(separator: "\n\n").split(whereSeparator: \.isWhitespace),
+                expected.split(whereSeparator: \.isWhitespace), name)
             XCTAssertTrue(book.pages.allSatisfy { $0.extractionSource == .native }, name)
         }
     }

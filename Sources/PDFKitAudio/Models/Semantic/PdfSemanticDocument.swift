@@ -22,8 +22,8 @@ public struct PdfSemanticChapter: Identifiable, Hashable, Codable, Sendable {
 
 /// A typed document projection. It contains neither PDFKit objects nor TTS chunks.
 ///
-/// The current parser supplies preserved source content with unresolved boundaries.
-/// Paragraph reconstruction and configurable format conversion are later passes.
+/// The parser reconstructs supported paragraphs and preserves ambiguous content.
+/// Format conversion traverses this representation without another extraction.
 public struct PdfSemanticDocument: Hashable, Codable, Sendable {
     public static let currentSchemaVersion = 1
     public let schemaVersion: Int
