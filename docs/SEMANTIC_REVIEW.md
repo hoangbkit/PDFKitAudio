@@ -1,5 +1,90 @@
 # Semantic output review — pass 6
 
+## Pagination/context correctness follow-up — 2026-10-13
+
+Address the three PR #11 review findings:
+
+- Allow a corroborated pagination sequence to resolve competing footnote/pull-quote
+  layout guesses. Single-page labels cannot override these roles; other structural
+  roles remain barriers.
+- Resolve an unseparated numeric candidate back into body flow only with an
+  independent spacing profile and an ordinary margin/style/height-compatible wrap.
+  Candidates remain excluded from spacing samples, preventing circular evidence.
+- Track source-order fallback provenance separately from page-continuity confidence.
+  Revalidate remaining body geometry for context donation after excluding/cleaning
+  folios. Bad geometry and untrusted layout still abstain; page joins stay gated.
+
+Add six regression methods: actual role-classifier integration, sequence-only role
+overrides with negative cases, top/bottom numeric body wraps and blank barriers,
+public native imports with small footers/centered headers, source-order context
+before/after cleanup for native/OCR geometry, and invalid/untrusted donor rejection.
+Tests check source conservation and keep cross-page joins unresolved.
+
+Local verification: syntax parsing of all 113 Swift files and whitespace checks.
+Apple compilation and test execution remain pending; no Swift/Xcode is installed
+here. No workflows were dispatched or rerun. The original PDF remains unavailable.
+
+## Retained pagination follow-up — 2026-10-12
+
+PR #11 now excludes numeric edge candidates before learning prose profiles and
+classifies supported pagination as page headers/footers. Sequence offsets, decimal
+and Roman formats, explicit labels, separation, placement clusters and mirrored
+margins supply evidence. Ambiguous candidates remain separate preserved content;
+body numbers and explicit structural roles are not relabeled. Classification does
+not delete or rewrite canonical page text, and existing cleanup still runs first.
+
+Add 14 regression methods covering native/geometry-only sequences, Roman numerals,
+mirrored margins, explicit/ambiguous labels, profile contamination, ordinary numbers,
+headings/lists/tables/footnotes, inconsistent totals/placement, geometry absence,
+filtering, exact source mappings and native/injected-OCR public parser paths.
+
+Local verification: all 113 Swift source/test/demo files parse without syntax errors;
+whitespace checks and eight independent CommonMark/HTML literal contracts pass.
+Swift compilation and Apple test execution remain pending because this environment
+has no Swift/Xcode. No workflows were dispatched or rerun. The original PDF remains
+unavailable; fixture coverage is not confirmation against the user's actual file.
+
+
+## Stacked contextual paragraph fix — 2026-10-12
+
+Stacked on PR #10 at `89b6953`; the parent implementation remains unchanged.
+
+- Separate prose classification from uncertainty at same-page and page boundaries.
+  Supported prose retains paragraph type, normalized text and source attribution;
+  unresolved relationships keep fragments separate. Remove the narrow page-end,
+  three-line, larger-preceding-type, short-final-line promotion exception.
+- Prepare independent body profiles after cleanup. Prefer local measured spacing,
+  then compatible same-page lanes, then immediately adjacent pages. Require matching
+  direction, font/geometry and width; reject conflicting donors. Borrow spacing only,
+  never margins/order/indentation. Do not propagate borrowed profiles or use them to
+  authorize page/column continuation. Empty pages are not skipped.
+- Learn spacing from a repeated relative cluster rather than a median polluted by
+  paragraph gaps. Exclude explicit blanks, large gaps, structural content, substantial
+  alignment changes and incompatible typography. Keep ordinary double spacing.
+- Retain language cues as bounded support for modest spacing anomalies. Add a lower
+  spacing bound and a font-compatibility gate to primary joins. Preserve canonical
+  source text, supported wrap normalization and validated UTF-16 attribution.
+- Add 16 regression methods covering context priority/conflicts, short passages,
+  mid-page and one-line paragraphs, negative merge cases, native/injected-OCR public
+  parsing, conversion and exact source conservation. Update prior type assertions
+  for the new prose/boundary contract while retaining boundary and attribution checks.
+  The equation-barrier golden case now requires two correctly classified paragraphs;
+  standalone sparse input still requires abstention.
+- Add **Short & Uncertain Paragraphs** to the shared demo for visual review.
+
+Local verification: 111 Swift source/test/demo files parse without tree-sitter errors;
+`git diff --check` passes; the independent CommonMark/HTML script passes eight existing
+literal rendering contracts. These checks do **not** compile Swift or execute the
+parser. No Swift/Xcode toolchain is installed in this environment. Apple package,
+native PDFKit, injected-OCR and hosted demo tests remain pending. No workflows were
+dispatched or rerun. Actual screenshot geometry remains unverified because the source
+PDF has not been provided; new fixtures are original examples, not a reproduction.
+
+The profile prepass retains scalar metadata rather than PDF objects or duplicate
+page text. It adds work that still needs device/time/RSS measurement; no new iPhone
+performance claim is made.
+
+
 Implementation and static review for issue [#9](https://github.com/hoangbkit/PDFKitAudio/issues/9)
 are recorded in [PR #10](https://github.com/hoangbkit/PDFKitAudio/pull/10). Review
 fixes, regression/evaluation cases and measurement harnesses are implemented.

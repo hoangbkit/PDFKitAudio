@@ -64,8 +64,9 @@ reading lane. Ordinary physical wraps are joined with spaces (or script/word-wra
 appropriate joins). Paragraph gaps use the local baseline and sentence completion;
 more modest gaps also require a short completed line and a margin return. Repeated
 first-line indentation can establish paragraphs without terminal punctuation.
-Uniform double spacing remains a wrap pattern. Two plausible prose lines without
-an independently learned spacing step remain preserved/unresolved. A period, capital letter, legacy
+Uniform double spacing remains a wrap pattern. Short passages can reuse compatible,
+independently measured body spacing from another lane on the page or an immediately
+adjacent page. Without that context, two plausible prose lines still abstain. A period, capital letter, legacy
 heading hint, bold run or block boundary alone does not create a paragraph.
 Native semantic font sizes are weighted by non-whitespace run length, separately
 from legacy layout style hints. Typographic headings are currently level 1;
@@ -73,11 +74,12 @@ heading hierarchy is not inferred. Wide headings can use clear spatial separatio
 from three adjacent ordinary body lines, together with larger type/height; a
 heading-to-body gap cannot supply a missing body-spacing sample.
 
-Conflicting evidence, inset content, unvalidated lane changes and unsupported structural roles
-remain preserved content. Uncertainty at an outer boundary does not undo supported
-wrap normalization inside an all-prose fragment; its kind stays preserved until
-paragraph completeness is established. Unsupported structures retain source line
-breaks. Code/list/formula cues and short verse are conservative
+Content type, boundary confidence and wrap normalization are separate decisions.
+Supported prose keeps its `paragraph` type even when its leading or following
+boundary is `unresolved`. An unresolved boundary keeps fragments separate; it does
+not establish two complete author-intended paragraphs. One-line and two-line groups
+can be prose when their body profile is supported, including in the middle of a page.
+Unsupported content retains `preservedContent` and its original source line breaks. Code/list/formula cues and short verse are conservative
 barriers, not comprehensive genre recognition. Long verse, sparse pages, unusual
 typography, rotated native fast-path pages and ambiguous layouts may remain
 unresolved or require further evaluation. Recovery is heuristic; no PDF can
@@ -128,17 +130,80 @@ Text cues can strengthen an otherwise compatible layout:
 - At supported page/validated-column transitions, the same cue can accept an
   outgoing line at least 75% of local body width, while retaining all profile,
   direction, font, margin and page-position/order gates. Very short edges abstain.
-- An uncertain all-prose run can become a paragraph when it has at least three
-  supported body lines, a clean sentence ending and a short final line, plus an
-  isolated start below clearly larger preceding type. This fallback requires native
-  font evidence and reaches the end of the page. The preceding content and leading
-  relationship can remain uncertain. Abbreviations/initials and ellipses do not
-  supply a clean-ending cue. A dot alone never promotes geometry-free/sparse content.
+- A period alone never promotes unknown content. Independently supported prose
+  does not need a clean ending, short final line, preceding title or page-end position
+  to retain its paragraph type. Abbreviations and unfinished sentences are allowed
+  inside prose; they do not resolve an ambiguous boundary.
+
+Body spacing is the densest cluster of at least two compatible adjacent-line steps
+(within 18%), excluding source blanks, structural content, substantial alignment
+changes, incompatible typography and gaps exceeding three ordinary line heights.
+The smaller cluster wins equal-support ties. Uniform double spacing remains valid.
+
+Context is prepared after document cleanup from independent lane profiles. Local
+spacing takes precedence, then compatible same-page lanes, then immediately adjacent
+pages. Donors require at least three eligible lines, an independently measured step,
+matching writing direction, compatible known fonts (within 15%) or geometry-only
+profiles on both sides, height ratio 0.8–1.25 and width ratio 0.85–1.15. Spacing is
+scaled by local line height. Equally eligible donors must agree within 18%; conflicts
+abstain. Local margins and indentation remain local. Empty/missing pages are not
+skipped, unreliable page order cannot donate, and borrowed profiles never become
+donors. Borrowing alone cannot authorize page or column continuation.
+
+Boundary checks still reject backtracking, incompatible fonts, explicit blanks,
+unexplained indentation and strong gaps. Steps below 75% of the selected baseline
+remain unresolved. No textual cue can override these layout barriers.
 
 Uppercase proper-name continuations still work when the primary layout evidence
 supports them. Lowercase is an extra fallback cue, not a general requirement.
 Provenance is rebased through the same normalization path; inserted separators
 remain unmapped and merged page/column transitions retain continuation metadata.
+
+## Retained page numbers
+
+Pagination patterns are excluded before learning body profiles. A retained number
+near a page edge cannot supply its own spacing evidence. An unseparated, unlabeled
+number may remain in prose when an independently established profile proves an
+ordinary adjacent wrap, with matching margin, height, font and body role. Explicit
+blanks, incompatible styles and unknown spacing still block that recovery.
+Confirmed top numbers become `pageHeader`, bottom numbers
+become `pageFooter`; source text and UTF-16 attribution remain intact. Ambiguous
+edge-number candidates stay separate as `preservedContent` with unresolved boundaries.
+
+Candidates require positioned, narrow text in the outer 12% of the page and ordinary
+or smaller typography. Recognized forms include decimal numbers, dash-decorated
+numbers, canonical Roman numerals, `17 / 240`, `17 of 240`, `Page 17` and `p. 17`.
+Confirmation requires separation from other content and at least two independent
+body-text lines. An explicit Page/p. label can establish a single-page folio; bare
+numbers need at least three distinct pages with a consistent printed-number offset,
+format/total and compatible placement/size. Matching mirrored margins are supported.
+Placement clusters are confirmed separately, so one unusual placement does not
+invalidate the rest. Roman and decimal sequences do not corroborate one another.
+
+Headings, table cells, list items, captions and sidebars remain excluded. Page-local
+`footnote` and `pullQuote` role guesses can be overridden only by a separated,
+compatible sequence on at least three pages; an explicit label alone cannot
+override these roles. Referenced note text does not match the pagination pattern.
+Missing geometry cannot establish
+pagination. These conservative rules do not claim universal folio detection.
+Existing cleanup can still remove proven pagination before semantic reconstruction;
+use `.minimal` cleanup when retained source text and filterable pagination are wanted.
+
+On the native/OCR source-order fallback path, body-context reliability is checked
+again after excluding pagination candidates or after cleanup removes them. The
+remaining geometry must contain at least three lines in monotonic, overlapping
+order. This allows an outer-margin folio to coexist with a useful body-spacing
+donor. It does not relax cross-page continuity or revive rejected layout evidence.
+
+```swift
+let options = PdfConversionOptions(
+    elementFilter: .excluding([.pageHeader, .pageFooter])
+)
+let text = book.toPlainText(options: options)
+```
+
+Retained page numbers remain structural barriers during document assembly. Filtering
+hides them in exports; it does not retroactively join the prose around them.
 
 ## Page and column continuity
 
@@ -171,10 +236,11 @@ the transition must actually return upward from the lane end to the next lane st
 Side-by-side proximity alone is insufficient. Structural/inset regions remain
 barriers. RTL sequences follow accepted RTL order.
 
-When page-edge decisions remain unresolved, document assembly marks affected prose
-as `preservedContent`, keeping its already established page-local wrap normalization
-and attribution. The canonical page text retains its original selected structure.
-This distinction prevents uncertain fragments from claiming complete paragraphs.
+When page-edge decisions remain unresolved, document assembly retains each fragment's
+content type, normalized text, identity and attribution, and records the unresolved
+relationship on the incoming element. Fragments remain separate. `paragraph` denotes
+supported prose, not a guarantee that its outer boundaries are complete. Canonical
+page text retains its original selected structure.
 
 Internal joins use `element.continuations`; `leadingBoundary` still describes only
 the boundary before the element. Continuation offsets are validated UTF-16 positions

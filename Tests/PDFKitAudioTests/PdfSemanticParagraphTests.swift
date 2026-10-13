@@ -135,7 +135,7 @@ final class PdfSemanticParagraphTests: XCTestCase {
             var text = prose
             text[2] = ending
             let result = try reconstruct(candidates(text, extraGap: 0.04))
-            XCTAssertEqual(result.elements.map(\.kind), [.preservedContent, .preservedContent])
+            XCTAssertEqual(result.elements.map(\.kind), [.paragraph, .paragraph])
             // The conflicting outer boundary stays uncertain; independently
             // supported wraps inside each fragment still normalize.
             XCTAssertEqual(result.elements.map(\.text), [text.prefix(3).joined(separator: " "), text.suffix(3).joined(separator: " ")])
@@ -208,7 +208,8 @@ final class PdfSemanticParagraphTests: XCTestCase {
         let body = candidates(Array(prose.prefix(3)))
         for leading in [true, false] {
             let result = try reconstruct(leading ? [prefix] + body : body + [suffix])
-            XCTAssertEqual(result.elements.map(\.kind), [.preservedContent, .preservedContent])
+            XCTAssertEqual(result.elements.map(\.kind), leading
+                ? [.preservedContent, .paragraph] : [.paragraph, .preservedContent])
             XCTAssertEqual(result.elements[leading ? 1 : 0].text, prose.prefix(3).joined(separator: " "))
             XCTAssertEqual(result.elements[1].leadingBoundary?.decision, .unresolved)
             XCTAssertEqual(result.elements[leading ? 1 : 0].sourceSpans.count, 3)
@@ -220,7 +221,7 @@ final class PdfSemanticParagraphTests: XCTestCase {
         }
     }
 
-    func testCleanSentenceEndCanRecoverIsolatedBodyAfterUnclassifiedLargeType() throws {
+    func testSupportedBodyKeepsParagraphTypeRegardlessOfTerminalPunctuation() throws {
         for ending in ["The paragraph finishes clearly.", "The reader meets Dr.", "The thought trails off..."] {
             let title = PdfSemanticLineCandidate(text: "An unclassified opening title",
                 rect: CGRect(x: 0.12, y: 0.02, width: 0.75, height: 0.02), fontSize: 20, role: .unknown)
@@ -228,8 +229,7 @@ final class PdfSemanticParagraphTests: XCTestCase {
             var body = candidates(text)
             body[2] = candidate(ending, index: 2, width: 0.30)
             let result = try reconstruct([title] + body)
-            XCTAssertEqual(result.elements.map(\.kind), ending == "The paragraph finishes clearly."
-                ? [.preservedContent, .paragraph] : [.preservedContent, .preservedContent])
+            XCTAssertEqual(result.elements.map(\.kind), [.preservedContent, .paragraph])
             XCTAssertEqual(result.elements[1].leadingBoundary?.decision, .unresolved)
             XCTAssertEqual(result.elements[1].text, text.joined(separator: " "))
             XCTAssertFalse(result.elements[1].text.contains("\n"))
