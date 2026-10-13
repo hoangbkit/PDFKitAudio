@@ -53,6 +53,7 @@ final class PdfListeningBaselineTests: XCTestCase {
         XCTAssertEqual(book.pages.count, 3)
         for (index, page) in book.pages.enumerated() {
             XCTAssertEqual(PdfSemanticPageEvidence.textLines(page.text).map(\.text), outgoing + [labels[index]])
+            XCTAssertTrue(page.semanticDiagnostics.contains { $0.code == .reconciliationConfirmedRunningMatter })
         }
         let score = report("native-decorated-folios", elements: book.chapters.flatMap(\.elements), pages: book.pages,
             gold: .init(paragraphs: (0..<3).map { p in (0..<3).map { "\(p):\($0)" } },

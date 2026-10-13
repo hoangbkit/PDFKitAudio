@@ -187,6 +187,15 @@ and genuine lists/tables remain readable. See [the listening pipeline](LISTENING
 for bounded corroboration and the documented cleanup compatibility change.
 Use `.minimal` cleanup for retained source text and filterable pagination.
 
+Issue #12 pass 4 adds an explicit final reconciliation pass over provisional
+elements, including preserved fallbacks. It uses frozen document decisions and
+exact source ownership to split supported mixed blocks and reclassify confirmed
+running matter. Ambiguous mappings and explicit structures stay intact. Changed
+IDs, source/output ranges, continuations and edge metadata are rebuilt or
+conservatively invalidated; unchanged elements retain their identities. Canonical
+page text is unchanged. Accepted and rejected corrections are available through
+`page.semanticDiagnostics`; full details are in the listening pipeline document.
+
 On the native/OCR source-order fallback path, body-context reliability is checked
 again after excluding pagination candidates or after cleanup removes them. The
 remaining geometry must contain at least three lines in monotonic, overlapping

@@ -1,12 +1,12 @@
-# Listening output: contracts and evidence (passes 1–3)
+# Listening output: contracts and evidence (passes 1–4)
 
 Tracking: [issue #12](https://github.com/hoangbkit/PDFKitAudio/issues/12).
 Baseline: `6f386ba` (master). Pass 1 adds value models, executable desired
 outcomes, and compatibility tests. Pass 2 adds conservative partial evidence
 recovery and public fallback diagnostics. Pass 3 shares document decisions
-between cleanup and retained semantics. **There is no listening preset or
-parser-to-reading factory yet.** Document reconciliation, body-flow assembly,
-and policy evaluation belong to passes 4–6. Demo adoption
+between cleanup and retained semantics. Pass 4 reconciles provisional elements
+against those frozen decisions. **There is no listening preset or parser-to-reading
+factory yet.** Complete body-flow assembly and policy evaluation belong to passes 5–6. Demo adoption
 belongs to pass 7.
 
 ## Product contract
@@ -167,7 +167,8 @@ roles need low confidence and no structural signals. Strong headings, table
 cells, genuine list markers and referenced notes remain protected. Crowded,
 overlapping or unmappable candidates remain uncertain. Repeated narrative
 sentences are retained. Mixed title/folio lines retain one meaningful occurrence;
-splitting their text into separate elements belongs to pass 4.
+splitting an individual physical line still requires finer source evidence and
+is not inferred from punctuation alone.
 
 ### Cleanup compatibility
 
@@ -184,6 +185,48 @@ continuity fixture uses three narrow supported folios plus an empty-page member.
 Separate protection tests cover the formerly removable inline content.
 A single explicit label may be typed as pagination, but cleanup still requires
 a corroborated sequence before deleting numeric pagination.
+
+## Pass 4: bounded element reconciliation
+
+`PdfSemanticParagraphReconstructor` now produces provisional page elements,
+then always invokes `PdfSemanticReconciler` before temporary evidence is released.
+This includes whole-page preserved-content fallbacks. The reconciler consumes
+frozen document decisions; it never feeds new labels back into the detector,
+relearns profiles from its output, or loops until classifications stabilize.
+
+Every provisional element kind participates in source-ownership inspection.
+A confirmed source line must have aligned, valid geometry, current cleaned-page
+coordinates, and one owning element. Its source-to-output map must be exact and
+monotonic. Missing, overlapping, duplicated, cross-page, stale, or many-to-one
+mappings preserve the original element and report rejection. A repeated string
+is matched by its source occurrence, never by searching the output text.
+
+Supported mixed blocks split into individually attributable running matter and
+remaining content. Concatenating the pieces reproduces the original element text
+exactly, including whitespace and Unicode. Source spans are clipped and rebased;
+inserted separators remain unmapped. Residual content keeps its existing type
+and attributes where applicable. Residual text from an over-broad header/footer
+label becomes preserved content. Explicit code, poetry, tables, formulas, strong
+source roles and genuine list markers remain protected.
+
+Changed elements receive deterministic IDs; untouched elements retain their IDs.
+Internal continuation offsets are rebased, continuations crossing a new boundary
+are dropped, and following boundaries become structural. Page-edge metadata is
+retained only when it still names an unchanged paragraph at the same literal edge.
+Replaying the same decisions preserves elements, IDs, diagnostics, and boundaries.
+All changes are derived; canonical page text and public caller-authored semantic
+models are not mutated by a new public normalization API.
+
+Diagnostics now include `reconciliationConfirmedRunningMatter`,
+`reconciliationSplit`, `reconciliationRejectedMapping`, and
+`reconciliationProtectedStructure`. They use the same cleaned-page UTF-16 domain.
+Invalid/stale coordinates are reported without a range. Repeated diagnostics are
+deduplicated. Interval indexing avoids scanning every element against every line.
+
+This pass separates whole, exactly mapped source lines inside mixed elements.
+It does not invent a box for part of a physical line, guess through an ambiguous
+mapping, or join body paragraphs across retained running matter. Those body-flow
+joins remain pass 5. The reading preset/factory remains pass 6.
 
 ## Baseline and desired outcomes
 
@@ -218,6 +261,10 @@ metadata, geometry diagnostics, and the public parser path with mocked OCR.
 Pass 3 removes three further wrappers and adds 22 tests for shared decisions,
 cleanup parity, section/reset handling, role protection, repeated headers,
 native parsing and mocked OCR.
+Pass 4 adds 22 regressions for all provisional kinds, exact mixed-block splitting,
+ambiguous mappings, Unicode, stable replay, continuation/edge metadata, fallback
+recovery, and the public mocked-OCR path. The native decorated-folio baseline now
+also requires a reconciliation diagnostic.
 An Apple run may expose a platform-specific fixture issue; correct the fixture
 or implementation diagnosis rather than broadening an expected-failure scope.
 
@@ -252,7 +299,8 @@ Unicode/source mapping, and `.never` behavior tests remain compatibility gates.
 
 Pass 2 passed Swift grammar parsing for all 12 changed/new Swift files and
 `git diff --check`. Pass 3 passed the same checks across 11 changed/new Swift
-files. Grammar parsing is not Swift compilation or type checking.
+files. Pass 4 passed those checks for five changed/new Swift files.
+Grammar parsing is not Swift compilation or type checking.
 
 Apple execution is pending for this pass. The source-level findings above are
 not measured results or a reproduction of the user's own PDF. The implementation
@@ -262,7 +310,7 @@ failures as confirmed runtime results until an Apple test run supplies them.
 On the supported macOS toolchain:
 
 ```sh
-swift test --filter 'PdfReadingContractTests|PdfListeningBaselineTests|PdfSemanticEvidenceRecoveryTests|PdfLayoutRoleClassifierTests|PdfDocumentRunningMatterTests'
+swift test --filter 'PdfReadingContractTests|PdfListeningBaselineTests|PdfSemanticEvidenceRecoveryTests|PdfLayoutRoleClassifierTests|PdfDocumentRunningMatterTests|PdfSemanticReconciliationTests'
 swift test --filter 'PdfSemanticParagraphTests|PdfSemanticContinuityTests|PdfSemanticPaginationTests|PdfSemanticConversionTests|PdfChapterBuilderTests|PdfCleanupParserTests|PdfDocumentTextCleanerTests|PdfGeometryAwareDocumentTextCleanerTests|PdfGeometryAwareDocumentTextCleanerIntegrationTests|PdfLayoutPhase3Tests'
 ```
 

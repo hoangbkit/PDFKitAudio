@@ -1,7 +1,7 @@
 import Foundation
 
-/// Reasons for conservative semantic fallback. These explain evidence quality;
-/// they are not read/skip decisions or guarantees that a number is pagination.
+/// Evidence quality and reconciliation outcomes. These explain accepted
+/// corrections and conservative fallback; they are not reading-policy choices.
 public enum PdfSemanticDiagnosticCode: String, Hashable, Codable, Sendable {
     case missingGeometry, invalidGeometry, mergedPhysicalLines
     case unmatchedText, ambiguousText, conflictingSourceOrder, unusedSourceCandidates
@@ -9,6 +9,8 @@ public enum PdfSemanticDiagnosticCode: String, Hashable, Codable, Sendable {
     case paginationRoleConflict, paginationGeometryRejected
     case paginationInsufficientSeparation, paginationSequenceUnconfirmed
     case reconstructionFallback
+    case reconciliationConfirmedRunningMatter, reconciliationSplit
+    case reconciliationRejectedMapping, reconciliationProtectedStructure
 }
 
 /// Compact diagnostic scoped to its owning `PdfPageContent`. Ranges address

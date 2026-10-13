@@ -69,6 +69,17 @@ enum PdfSemanticParagraphReconstructor {
 
     static func reconstruct(page: PdfPageContent, evidence: PdfSemanticPageEvidence?,
                             context: Context? = nil) -> PdfSemanticPageResult {
+        var confirmed = context?.pagination[page.pageIndex] ?? [:]
+        let provisional = reconstructProvisional(page: page, evidence: evidence, context: context,
+            confirmedPagination: &confirmed)
+        // Even a preserved-content fallback gets the same bounded final review.
+        return PdfSemanticReconciler.reconcile(page: page, provisional: provisional,
+            evidence: evidence, confirmed: confirmed)
+    }
+
+    private static func reconstructProvisional(page: PdfPageContent, evidence: PdfSemanticPageEvidence?,
+                                              context: Context?,
+                                              confirmedPagination: inout [Int: PdfSemanticPagination.Side]) -> PdfSemanticPageResult {
         var diagnostics = evidence?.diagnostics ?? []
         func fallback() -> PdfSemanticPageResult {
             .init(elements: page.elements, edges: nil,
@@ -80,8 +91,9 @@ enum PdfSemanticParagraphReconstructor {
         guard let texts = text(for: lines, in: page.text) else { return fallback() }
         let pagination = PdfSemanticPagination.candidates(pageIndex: page.pageIndex, lines: lines, texts: texts,
             onRejection: { diagnostics.append($0) })
-        let confirmedPagination = context.map { $0.pagination[page.pageIndex] ?? [:] }
-            ?? PdfSemanticPagination.confirmed(Array(pagination.values))[page.pageIndex] ?? [:]
+        if context == nil {
+            confirmedPagination = PdfSemanticPagination.confirmed(Array(pagination.values))[page.pageIndex] ?? [:]
+        }
         let allPaginationIndexes = Set(pagination.keys).union(confirmedPagination.keys)
         var paginationIndexes = allPaginationIndexes
         let laneIndexes = Dictionary(grouping: lines.indices, by: { lines[$0].lane })
@@ -206,8 +218,7 @@ enum PdfSemanticParagraphReconstructor {
                     let range = try PdfTextRange(location: first.location, length: last.upperBound - first.location)
                     let value = try range.substring(in: page.text)
                     let output = try PdfTextRange(location: 0, length: value.utf16.count)
-                    let content = confirmedPagination[group.indexes[0]]?.content(value) ?? .preservedContent(text: value)
-                    return try PdfSemanticElement(content: content,
+                    return try PdfSemanticElement(content: .preservedContent(text: value),
                         sourceSpans: [PdfSourceSpan(pageIndex: page.pageIndex, sourceRange: range,
                             outputRange: output, extractionSource: page.extractionSource)],
                         leadingBoundary: group.boundary)
@@ -265,8 +276,8 @@ enum PdfSemanticParagraphReconstructor {
                 return edge(index: index, elementID: element.id, lines: lines, profile: profile, first: first,
                     allowContinuity: evidence.allowsPageContinuity)
             }
-            return .init(elements: elements, edges: .init(first: pageEdge(first: true), last: pageEdge(first: false)),
-                diagnostics: diagnostics)
+            return .init(elements: elements,
+                edges: .init(first: pageEdge(first: true), last: pageEdge(first: false)), diagnostics: diagnostics)
         } catch {
             // A metadata mismatch cannot drop source text or crash a PDF import.
             return fallback()
