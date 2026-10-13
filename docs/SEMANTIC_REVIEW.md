@@ -1,5 +1,29 @@
 # Semantic output review — pass 6
 
+## Pagination/context correctness follow-up — 2026-10-13
+
+Address the three PR #11 review findings:
+
+- Allow a corroborated pagination sequence to resolve competing footnote/pull-quote
+  layout guesses. Single-page labels cannot override these roles; other structural
+  roles remain barriers.
+- Resolve an unseparated numeric candidate back into body flow only with an
+  independent spacing profile and an ordinary margin/style/height-compatible wrap.
+  Candidates remain excluded from spacing samples, preventing circular evidence.
+- Track source-order fallback provenance separately from page-continuity confidence.
+  Revalidate remaining body geometry for context donation after excluding/cleaning
+  folios. Bad geometry and untrusted layout still abstain; page joins stay gated.
+
+Add six regression methods: actual role-classifier integration, sequence-only role
+overrides with negative cases, top/bottom numeric body wraps and blank barriers,
+public native imports with small footers/centered headers, source-order context
+before/after cleanup for native/OCR geometry, and invalid/untrusted donor rejection.
+Tests check source conservation and keep cross-page joins unresolved.
+
+Local verification: syntax parsing of all 113 Swift files and whitespace checks.
+Apple compilation and test execution remain pending; no Swift/Xcode is installed
+here. No workflows were dispatched or rerun. The original PDF remains unavailable.
+
 ## Retained pagination follow-up — 2026-10-12
 
 PR #11 now excludes numeric edge candidates before learning prose profiles and

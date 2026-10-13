@@ -34,7 +34,7 @@ enum PdfSemanticParagraphReconstructor {
                   let texts = text(for: source.lines, in: page.text) else { continue }
             let candidates = PdfSemanticPagination.candidates(pageIndex: page.pageIndex, lines: source.lines, texts: texts)
             pagination.append(contentsOf: candidates.values)
-            if source.allowsPageContinuity {
+            if source.canSupplyBodyContext(excluding: Set(candidates.keys)) {
                 result[page.pageIndex] = localProfiles(lines: source.lines, texts: texts, excluding: Set(candidates.keys))
             }
         }
@@ -67,7 +67,8 @@ enum PdfSemanticParagraphReconstructor {
         let lines = evidence.lines
         guard let texts = text(for: lines, in: page.text) else { return fallback() }
         let pagination = PdfSemanticPagination.candidates(pageIndex: page.pageIndex, lines: lines, texts: texts)
-        let paginationIndexes = Set(pagination.keys)
+        let allPaginationIndexes = Set(pagination.keys)
+        var paginationIndexes = allPaginationIndexes
         let confirmedPagination = context?.pagination[page.pageIndex]
             ?? PdfSemanticPagination.confirmed(Array(pagination.values))[page.pageIndex] ?? [:]
         let laneIndexes = Dictionary(grouping: lines.indices, by: { lines[$0].lane })
@@ -87,8 +88,16 @@ enum PdfSemanticParagraphReconstructor {
             profiles[lane] = borrowingSpacing(for: own, samePage: samePage, neighbors: neighbors)
         }
         let repeatedMarkers = repeatedListMarkers(texts: texts, lines: lines)
+        // A number pattern cannot override an independently established body wrap.
+        // Keep it out of profile learning so it cannot manufacture its own proof.
+        for (index, candidate) in pagination where !candidate.separated && !candidate.labeled && confirmedPagination[index] == nil {
+            if followsBodyFlow(index: index, lines: lines, texts: texts, profiles: profiles,
+                candidates: allPaginationIndexes, markers: repeatedMarkers) {
+                paginationIndexes.remove(index)
+            }
+        }
         let pageProfile = profile(lines: lines, texts: texts, indexes: Array(lines.indices),
-            excluding: repeatedMarkers.union(paginationIndexes))
+            excluding: repeatedMarkers.union(pagination.keys))
         let headings = Set(lines.indices.filter { index in
             guard !paginationIndexes.contains(index), let rect = lines[index].rect else { return false }
             let profile = pageProfile
@@ -242,6 +251,37 @@ enum PdfSemanticParagraphReconstructor {
             // A metadata mismatch cannot drop source text or crash a PDF import.
             return fallback()
         }
+    }
+
+    private static func followsBodyFlow(index: Int, lines: [PdfSemanticPageEvidence.Line],
+                                        texts: [String], profiles: [String: Profile],
+                                        candidates: Set<Int>, markers: Set<Int>) -> Bool {
+        guard let profile = profiles[lines[index].lane], profile.supportsProse,
+              let step = profile.step else { return false }
+        func ordinary(_ position: Int) -> Bool {
+            guard let rect = lines[position].rect, valid(rect),
+                  lines[position].lane == lines[index].lane,
+                  rect.height >= profile.height * 0.8, rect.height <= profile.height * 1.25,
+                  compatibleFonts(lines[position].fontSize, profile.fontSize),
+                  !markers.contains(position), !hasBullet(texts[position]),
+                  !looksLikeCode(texts[position]), !looksLikeFormula(texts[position]) else { return false }
+            switch lines[position].role {
+            case .body, .unknown: break
+            default: return false
+            }
+            let leading = profile.direction == .rightToLeft ? -rect.maxX : rect.minX
+            return abs(leading - profile.margin) <= max(0.001, profile.height * 0.20)
+        }
+        guard ordinary(index) else { return false }
+        for neighbor in [index - 1, index + 1] where lines.indices.contains(neighbor) {
+            guard !candidates.contains(neighbor), ordinary(neighbor) else { continue }
+            let left = min(index, neighbor), right = max(index, neighbor)
+            let distance = lines[right].rect!.minY - lines[left].rect!.minY
+            guard distance >= step * 0.75, distance <= step * 1.18 else { continue }
+            if boundary(previous: left, current: right, lines: lines, texts: texts,
+                profile: profile).decision == .continues { return true }
+        }
+        return false
     }
 
     /// A wide title needs independent ordinary prose and spatial separation,

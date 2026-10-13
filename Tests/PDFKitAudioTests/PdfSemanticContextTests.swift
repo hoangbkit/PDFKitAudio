@@ -241,6 +241,45 @@ final class PdfSemanticContextTests: XCTestCase {
         try assertSourceConservation(book.pages)
     }
 
+    func testSourceOrderBodyContextSurvivesOuterFoliosAndCleanupWithoutEnablingPageJoins() throws {
+        let fonts: [CGFloat?] = [12, nil]
+        for font in fonts {
+            for x in [CGFloat(0.02), 0.94] {
+                for cleaned in [true, false] {
+                    let donor = lines(body, font: font) + lines(["18"], y: 0.94, x: x, width: 0.04, font: font)
+                    XCTAssertFalse(PdfSemanticPageEvidence.hasMonotonicSourceOrder(donor))
+                    let pages = try reconstruct([lines(short, y: 0.74, font: font), donor],
+                        unreliablePages: [1], sourceOrderPages: [1], removingLastLinePages: cleaned ? [1] : [])
+                    XCTAssertEqual(pages[0].elements.map(\.kind), [.paragraph])
+                    XCTAssertEqual(pages[0].elements[0].text, short.joined(separator: " "))
+                    let document = PdfSemanticContentBuilder.elements(from: pages)
+                    XCTAssertEqual(document.count, cleaned ? 2 : 3)
+                    XCTAssertEqual(document[1].leadingBoundary?.decision, .unresolved)
+                    XCTAssertTrue(document.allSatisfy { $0.sourcePageIndexes.count == 1 })
+                    try assertSourceConservation(pages)
+                }
+            }
+        }
+    }
+
+    func testSourceOrderContextRejectsBacktrackingMissingGeometryAndUntrustedLayout() throws {
+        let number = lines(["18"], y: 0.94, x: 0.94, width: 0.04)
+        var reverse = lines(body)
+        reverse.swapAt(0, 1)
+        let missing = [PdfSemanticLineCandidate(text: body[0])] + Array(lines(body).dropFirst())
+        for donor in [reverse + number, missing + number] {
+            for cleaned in [true, false] {
+                let pages = try reconstruct([lines(short), donor], unreliablePages: [1], sourceOrderPages: [1],
+                    removingLastLinePages: cleaned ? [1] : [])
+                XCTAssertEqual(pages[0].elements.map(\.kind), [.preservedContent, .preservedContent])
+                try assertSourceConservation(pages)
+            }
+        }
+        // Identical geometry from a rejected layout is not source-order fallback.
+        let untrusted = try reconstruct([lines(short), lines(body) + number], unreliablePages: [1])
+        XCTAssertEqual(untrusted[0].elements.map(\.kind), [.preservedContent, .preservedContent])
+    }
+
     private func lines(_ texts: [String], lane: String = "source", y: CGFloat = 0.12,
                        x: CGFloat = 0.12, width: CGFloat = 0.75, height: CGFloat = 0.02,
                        step: CGFloat = 0.025, font: CGFloat? = 12,
@@ -251,12 +290,19 @@ final class PdfSemanticContextTests: XCTestCase {
         }
     }
 
-    private func reconstruct(_ inputs: [[PdfSemanticLineCandidate]], unreliablePages: Set<Int> = []) throws -> [PdfPageContent] {
+    private func reconstruct(_ inputs: [[PdfSemanticLineCandidate]], unreliablePages: Set<Int> = [],
+                             sourceOrderPages: Set<Int> = [], removingLastLinePages: Set<Int> = []) throws -> [PdfPageContent] {
         var evidence: [Int: PdfSemanticPageEvidence] = [:]
         let pages = inputs.enumerated().map { index, candidates -> PdfPageContent in
-            let text = candidates.map(\.text).joined(separator: "\n")
+            var text = candidates.map(\.text).joined(separator: "\n")
             evidence[index] = PdfSemanticPageEvidence.capture(text: text, candidates: candidates,
-                cleanup: .minimal, allowsPageContinuity: !unreliablePages.contains(index))
+                cleanup: .minimal, allowsPageContinuity: !unreliablePages.contains(index),
+                usesSourceOrder: sourceOrderPages.contains(index))
+            if removingLastLinePages.contains(index) {
+                let cleaned = candidates.dropLast().map(\.text).joined(separator: "\n")
+                evidence[index] = evidence[index]?.removingLines([candidates.count - 1], from: text, newText: cleaned)
+                text = cleaned
+            }
             return .init(pageIndex: index, nativeText: text, text: text, extractionSource: .native, confidence: 1)
         }
         let context = PdfSemanticParagraphReconstructor.context(pages: pages, evidence: evidence)

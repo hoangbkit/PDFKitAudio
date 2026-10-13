@@ -161,9 +161,12 @@ remain unmapped and merged page/column transitions retain continuation metadata.
 
 ## Retained page numbers
 
-Pagination is classified before learning body profiles. A retained number near a
-page edge cannot supply a spacing sample or inherit the surrounding paragraph's
-prose classification. Confirmed top numbers become `pageHeader`, bottom numbers
+Pagination patterns are excluded before learning body profiles. A retained number
+near a page edge cannot supply its own spacing evidence. An unseparated, unlabeled
+number may remain in prose when an independently established profile proves an
+ordinary adjacent wrap, with matching margin, height, font and body role. Explicit
+blanks, incompatible styles and unknown spacing still block that recovery.
+Confirmed top numbers become `pageHeader`, bottom numbers
 become `pageFooter`; source text and UTF-16 attribution remain intact. Ambiguous
 edge-number candidates stay separate as `preservedContent` with unresolved boundaries.
 
@@ -177,11 +180,20 @@ format/total and compatible placement/size. Matching mirrored margins are suppor
 Placement clusters are confirmed separately, so one unusual placement does not
 invalidate the rest. Roman and decimal sequences do not corroborate one another.
 
-Numbers in body text, explicit headings, table cells, list items, captions and
-footnotes are not classified by this detector. Missing geometry cannot establish
+Headings, table cells, list items, captions and sidebars remain excluded. Page-local
+`footnote` and `pullQuote` role guesses can be overridden only by a separated,
+compatible sequence on at least three pages; an explicit label alone cannot
+override these roles. Referenced note text does not match the pagination pattern.
+Missing geometry cannot establish
 pagination. These conservative rules do not claim universal folio detection.
 Existing cleanup can still remove proven pagination before semantic reconstruction;
 use `.minimal` cleanup when retained source text and filterable pagination are wanted.
+
+On the native/OCR source-order fallback path, body-context reliability is checked
+again after excluding pagination candidates or after cleanup removes them. The
+remaining geometry must contain at least three lines in monotonic, overlapping
+order. This allows an outer-margin folio to coexist with a useful body-spacing
+donor. It does not relax cross-page continuity or revive rejected layout evidence.
 
 ```swift
 let options = PdfConversionOptions(

@@ -70,13 +70,26 @@ struct PdfSemanticPageEvidence {
 
     let lines: [Line]
     var allowsPageContinuity: Bool = true
+    // Only source-order fallback geometry can be independently revalidated after
+    // excluding/cleaning folios. Rejected layout evidence retains its veto.
+    var usesSourceOrder: Bool = false
+
+    func canSupplyBodyContext(excluding indexes: Set<Int>) -> Bool {
+        if allowsPageContinuity { return true }
+        guard usesSourceOrder else { return false }
+        return Self.hasMonotonicRects(lines.indices.filter { !indexes.contains($0) }.map { lines[$0].rect })
+    }
 
     /// Single-lane fallback order must progress vertically with overlapping
     /// horizontal coverage. A rejected complex layout cannot authorize a join.
     static func hasMonotonicSourceOrder(_ candidates: [PdfSemanticLineCandidate]) -> Bool {
-        guard candidates.count >= 3 else { return false }
-        let rects = candidates.compactMap(\.rect)
-        guard rects.count == candidates.count, rects.allSatisfy({ !$0.isNull && $0.minX.isFinite && $0.minY.isFinite && $0.width.isFinite && $0.height.isFinite && $0.width > 0 && $0.height > 0 }) else { return false }
+        hasMonotonicRects(candidates.map(\.rect))
+    }
+
+    private static func hasMonotonicRects(_ values: [CGRect?]) -> Bool {
+        guard values.count >= 3 else { return false }
+        let rects = values.compactMap { $0 }
+        guard rects.count == values.count, rects.allSatisfy({ !$0.isNull && $0.minX.isFinite && $0.minY.isFinite && $0.width.isFinite && $0.height.isFinite && $0.width > 0 && $0.height > 0 }) else { return false }
         return zip(rects, rects.dropFirst()).allSatisfy { a, b in
             let overlap = min(a.maxX, b.maxX) - max(a.minX, b.minX)
             return b.minY > a.minY && b.minY >= a.maxY - min(a.height, b.height) * 0.35
@@ -98,7 +111,8 @@ struct PdfSemanticPageEvidence {
     }
 
     static func capture(text: String, candidates: [PdfSemanticLineCandidate],
-                        cleanup: PdfCleanupConfiguration, allowsPageContinuity: Bool = true) -> Self? {
+                        cleanup: PdfCleanupConfiguration, allowsPageContinuity: Bool = true,
+                        usesSourceOrder: Bool = false) -> Self? {
         let actual = textLines(text)
         guard !actual.isEmpty, !candidates.isEmpty else { return nil }
         var result: [Line] = []
@@ -128,7 +142,7 @@ struct PdfSemanticPageEvidence {
             nextCandidate += count
         }
         guard nextCandidate == candidates.count else { return nil }
-        return Self(lines: result, allowsPageContinuity: allowsPageContinuity)
+        return Self(lines: result, allowsPageContinuity: allowsPageContinuity, usesSourceOrder: usesSourceOrder)
     }
 
     func removingLines(_ removed: Set<Int>, from oldText: String, newText: String) -> Self? {
@@ -144,6 +158,6 @@ struct PdfSemanticPageEvidence {
                 transitionBefore: old.transitionBefore,
                 trailingDiscretionaryHyphen: old.trailingDiscretionaryHyphen))
         }
-        return Self(lines: remapped, allowsPageContinuity: allowsPageContinuity)
+        return Self(lines: remapped, allowsPageContinuity: allowsPageContinuity, usesSourceOrder: usesSourceOrder)
     }
 }

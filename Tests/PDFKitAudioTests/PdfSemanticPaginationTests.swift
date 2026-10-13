@@ -83,7 +83,7 @@ final class PdfSemanticPaginationTests: XCTestCase {
         let middle = try reconstruct([lines])
         XCTAssertEqual(middle[0].elements.map(\.kind), [.paragraph])
         XCTAssertEqual(middle[0].elements[0].text, texts.joined(separator: " "))
-        for role in [PdfLayoutRole.tableCell, .listItem, .footnote, .caption, .heading] {
+        for role in [PdfLayoutRole.tableCell, .listItem, .caption, .heading, .sidebar] {
             let pages = try reconstruct((0..<3).map { body() + [folio(String(17 + $0), role: role)] })
             XCTAssertFalse(pages.flatMap(\.elements).contains { $0.kind == .pageFooter || $0.kind == .pageHeader })
             try assertMapping(pages)
@@ -91,6 +91,80 @@ final class PdfSemanticPaginationTests: XCTestCase {
         let numberedList = try reconstruct((0..<3).map { body() + [folio("\(17 + $0)."), folio("[\(17 + $0)]", y: 0.97)] })
         XCTAssertFalse(numberedList.flatMap(\.elements).contains { $0.kind == .pageFooter })
         try assertMapping(middle)
+    }
+
+    func testDocumentSequenceOverridesOnlyCompetingFootnoteAndPullQuoteGuesses() throws {
+        for role in [PdfLayoutRole.footnote, .pullQuote] {
+            for y in [CGFloat(0.04), 0.94] {
+                let pages = try reconstruct((0..<3).map { index in
+                    let number = folio(String(17 + index), y: y, font: 9, role: role)
+                    return y < 0.5 ? [number] + body() : body() + [number]
+                })
+                XCTAssertTrue(pages.allSatisfy { page in
+                    (y < 0.5 ? page.elements.first?.kind : page.elements.last?.kind)
+                        == (y < 0.5 ? .pageHeader : .pageFooter)
+                })
+                try assertMapping(pages)
+            }
+            for labels in [["17"], ["17", "18"], ["17", "17", "17"], ["Page 17"]] {
+                let pages = try reconstruct(labels.map { body() + [folio($0, font: 9, role: role)] })
+                XCTAssertTrue(pages.allSatisfy { $0.elements.last?.kind == .preservedContent })
+                try assertMapping(pages)
+            }
+            let notes = try reconstruct((0..<3).map { body() + [folio("\($0 + 1). A real referenced note", font: 9, role: role)] })
+            XCTAssertFalse(notes.flatMap(\.elements).contains { $0.kind == .pageFooter })
+        }
+    }
+
+    func testNumericBodyWrapAtEitherPageEdgeWinsOverUnconfirmedPattern() throws {
+        let fonts: [CGFloat?] = [12, nil]
+        for font in fonts {
+            for atTop in [true, false] {
+                let values = atTop ? ["2026"] + prose : prose + ["2026"]
+                let start: CGFloat = atTop ? 0.08 : 0.81
+                let input = values.enumerated().map { offset, value in
+                    PdfSemanticLineCandidate(text: value,
+                        rect: CGRect(x: 0.12, y: start + CGFloat(offset) * 0.025,
+                            width: value == "2026" ? 0.06 : 0.75, height: 0.02),
+                        fontSize: font, role: .body, blockID: 0)
+                }
+                let pages = try reconstruct([input])
+                XCTAssertEqual(pages[0].elements.map(\.kind), [.paragraph])
+                XCTAssertEqual(pages[0].elements[0].text, values.joined(separator: " "))
+                try assertMapping(pages)
+                var blank = input
+                blank[atTop ? 1 : 3].explicitBreakBefore = true
+                let separated = try reconstruct([blank])
+                XCTAssertEqual(separated[0].elements.count, 2)
+                XCTAssertEqual(atTop ? separated[0].elements.first?.kind : separated[0].elements.last?.kind,
+                    .preservedContent)
+                try assertMapping(separated)
+            }
+        }
+    }
+
+    func testPublicNativeParserHandlesSmallFootersAndCenteredHeadersThroughLayoutRoles() throws {
+        for header in [true, false] {
+            let specs = (0..<3).map { index in
+                TestLayoutPage(boxes: prose.enumerated().map { offset, text in
+                    TestLayoutTextBox("body-\(offset)", text: text, x: 0.12,
+                        y: 0.3 + CGFloat(offset) * 0.025, width: 0.78, height: 0.022, fontSize: 12)
+                } + [TestLayoutTextBox("folio", text: String(17 + index), x: 0.48,
+                    y: header ? 0.04 : 0.94, width: 0.08, height: 0.022, fontSize: header ? 12 : 9)])
+            }
+            let fixture = TestLayoutFixture(name: "folio-role-conflicts", category: "simple", support: .supported,
+                pages: specs, expectedMarkerOrder: [], notes: "Real layout role guesses cannot veto corroborated pagination")
+            let data = try TestPDFBuilder.layoutPDF(fixture)
+            for mode in [PdfLayoutMode.auto, .always] {
+                let book = try PdfParser(configuration: .init(ocr: .init(mode: .never), layout: .init(mode: mode),
+                    cleanup: .minimal, extractCoverImage: false)).parse(data: data)
+                for (index, page) in book.pages.enumerated() {
+                    let numbers = page.elements.filter { $0.kind == (header ? .pageHeader : .pageFooter) }
+                    XCTAssertEqual(numbers.map(\.text), [String(17 + index)], "\(mode), header=\(header)")
+                }
+                try assertMapping(book.pages)
+            }
+        }
     }
 
     func testLargeChapterNumbersAndSameRowNumericCellsCannotBecomeFolios() throws {

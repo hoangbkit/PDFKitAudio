@@ -21,6 +21,7 @@ enum PdfSemanticPagination {
         let rect: CGRect
         let fontSize: CGFloat?
         let separated: Bool
+        let requiresSequence: Bool
     }
 
     private struct Pattern {
@@ -67,9 +68,13 @@ enum PdfSemanticPagination {
         for index in lines.indices {
             guard let value = patterns[index], valid(lines[index].rect), let rect = lines[index].rect,
                   rect.width <= 0.30 else { continue }
+            let requiresSequence: Bool
             switch lines[index].role {
-            case .body, .unknown, .runningMatter: break
-            default: continue // Explicit headings, lists, tables and footnotes are not folios.
+            case .body, .unknown, .runningMatter: requiresSequence = false
+            // These page-local guesses compete with document-level pagination.
+            // Only a corroborated sequence may override them, never a label alone.
+            case .footnote, .pullQuote: requiresSequence = true
+            default: continue // Headings, lists, tables, captions and sidebars remain barriers.
             }
             if let size = lines[index].fontSize, !size.isFinite || size <= 0 { continue }
             if let font, let size = lines[index].fontSize, size > font * 1.25 { continue }
@@ -84,7 +89,8 @@ enum PdfSemanticPagination {
             let separated = body.count >= 2 && gap.map { $0 >= max(0.025, (height ?? rect.height) * 1.5) } == true
             result[index] = Candidate(pageIndex: pageIndex, lineIndex: index, side: side,
                 number: value.number, template: value.template, labeled: value.labeled,
-                rect: rect, fontSize: lines[index].fontSize, separated: separated)
+                rect: rect, fontSize: lines[index].fontSize, separated: separated,
+                requiresSequence: requiresSequence)
         }
         return result
     }
@@ -95,7 +101,9 @@ enum PdfSemanticPagination {
         for candidate in candidates where candidate.separated {
             // "Page 17" is explicit, but still needs isolated edge placement and
             // compatible size. Bare digits/Romans/fractions need document evidence.
-            if candidate.labeled { result[candidate.pageIndex, default: [:]][candidate.lineIndex] = candidate.side }
+            if candidate.labeled && !candidate.requiresSequence {
+                result[candidate.pageIndex, default: [:]][candidate.lineIndex] = candidate.side
+            }
             let offset = candidate.number.subtractingReportingOverflow(candidate.pageIndex)
             guard !offset.overflow else { continue }
             let key = SequenceKey(side: candidate.side, template: candidate.template, offset: offset.partialValue)
