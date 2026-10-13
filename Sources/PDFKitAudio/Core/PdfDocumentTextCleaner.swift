@@ -48,7 +48,8 @@ enum PdfDocumentTextCleaner {
     static func clean(
         _ pages: [PdfPageContent],
         configuration: PdfCleanupConfiguration,
-        layoutFingerprints: [PdfDocumentLayoutFingerprint] = []
+        layoutFingerprints: [PdfDocumentLayoutFingerprint] = [],
+        onPageTextChange: ((PdfPageContent, Set<Int>, String) -> Void)? = nil
     ) -> [PdfPageContent] {
         guard !pages.isEmpty,
               configuration.removesRepeatedHeadersAndFooters
@@ -95,6 +96,7 @@ enum PdfDocumentTextCleaner {
                 lineIndexes.contains(index) ? nil : line
             }
             let cleaned = PdfTextCleaner.finalizeWhitespace(remaining.joined(separator: "\n"))
+            onPageTextChange?(page, lineIndexes, cleaned)
 
             return PdfPageContent(
                 pageIndex: page.pageIndex,

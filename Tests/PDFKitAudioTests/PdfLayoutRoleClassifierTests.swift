@@ -4,6 +4,52 @@ import XCTest
 @testable import PDFKitAudio
 
 final class PdfLayoutRoleClassifierTests: XCTestCase {
+    func testPaginationSequenceCanResolveActualLayoutRoleConflicts() throws {
+        for header in [true, false] {
+            var candidates: [PdfSemanticPagination.Candidate] = []
+            for pageIndex in 0..<3 {
+                let narrative = (0..<3).map { index in
+                    block(index + 1, text: "Ordinary narrative supplies independent body typography for this page.",
+                        x: 0.12, y: 0.3 + CGFloat(index) * 0.025, width: 0.75, height: 0.02)
+                }
+                let number = block(header ? 0 : 4, text: String(17 + pageIndex), x: 0.48,
+                    y: header ? 0.04 : 0.94, width: 0.04, height: 0.015, font: header ? 12 : 9)
+                let blocks = header ? [number] + narrative : narrative + [number]
+                let analysis = analyze(blocks)
+                XCTAssertEqual(analysis.role(for: number.id), header ? .pullQuote : .footnote)
+                let inputs = blocks.map { item in
+                    PdfSemanticLineCandidate(text: item.text, rect: item.rect,
+                        fontSize: item.lines.first?.semanticFontSize, role: analysis.role(for: item.id),
+                        blockID: item.id)
+                }
+                let text = inputs.map(\.text).joined(separator: "\n")
+                let evidence = try XCTUnwrap(PdfSemanticPageEvidence.capture(text: text, candidates: inputs, cleanup: .minimal))
+                candidates += PdfSemanticPagination.candidates(pageIndex: pageIndex,
+                    lines: evidence.lines, texts: inputs.map(\.text)).values
+            }
+            let confirmed = PdfSemanticPagination.confirmed(candidates)
+            XCTAssertEqual(confirmed.count, 3)
+            for page in 0..<3 {
+                XCTAssertEqual(confirmed[page]?[header ? 0 : 3], header ? .header : .footer)
+            }
+        }
+    }
+
+    func testSoleNarrowProseBlockHasNoIndependentPullQuoteContext() {
+        let incoming = ["to work correctly while preserving sentence continuity.",
+                        "The following line still belongs to this paragraph.",
+                        "All contributing source ranges remain available."]
+        let lines = incoming.enumerated().flatMap { index, text in
+            block(index, text: text, x: 0.20, y: 0.12 + CGFloat(index) * 0.025,
+                width: 0.34, height: 0.012, font: 12).lines
+        }
+        let prose = PdfLayoutBlock(id: 0, lines: lines, text: incoming.joined(separator: "\n"),
+            rect: lines.dropFirst().reduce(lines[0].rect) { $0.union($1.rect) }, sourceOrder: 0)
+        let analysis = analyze([prose])
+        XCTAssertEqual(analysis.role(for: 0), .body)
+        XCTAssertTrue(analysis.readingOrderHints.pullQuoteBlockIDs.isEmpty)
+    }
+
     func testHeaderDetectionDoesNotInferLabelsFromSubstrings() throws {
         let strings = ["Surname", "Updated", "Totals", "Alice", "Yesterday", "42"]
         let blocks = strings.enumerated().map { index, text in

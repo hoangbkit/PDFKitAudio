@@ -32,4 +32,19 @@ struct PdfLayoutLine {
         let boldCount = values.filter { $0 }.count
         return boldCount * 2 >= values.count
     }
+
+    var semanticFontSize: CGFloat? {
+        let values = fragments.compactMap { fragment -> (CGFloat, Int)? in
+            guard let size = fragment.style?.semanticFontSize ?? fragment.style?.fontSize else { return nil }
+            return (size, fragment.text.unicodeScalars.filter { !CharacterSet.whitespacesAndNewlines.contains($0) }.count)
+        }.sorted { $0.0 < $1.0 }
+        let total = values.reduce(0) { $0 + $1.1 }
+        guard total > 0 else { return nil }
+        var consumed = 0
+        for (size, weight) in values {
+            consumed += weight
+            if consumed * 2 >= total { return size }
+        }
+        return nil
+    }
 }

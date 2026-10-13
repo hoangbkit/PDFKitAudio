@@ -32,6 +32,7 @@ targets:
           - PDFKitAudioDemo.entitlements
           - PDFKitAudioDemo.xcodeproj
           - sample.pdf
+          - Tests
       - path: sample.pdf
         buildPhase: resources
     dependencies:
@@ -41,6 +42,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.hoangbkit.pdfkit.demo
         PRODUCT_NAME: PDFKitAudioDemo
+        PRODUCT_MODULE_NAME: PDFKitAudioDemo
         DEVELOPMENT_TEAM: J458WW3452
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: PDFKitAudio Demo
@@ -69,6 +71,7 @@ targets:
           - PDFKitAudioDemo.entitlements
           - PDFKitAudioDemo.xcodeproj
           - sample.pdf
+          - Tests
       - path: sample.pdf
         buildPhase: resources
     dependencies:
@@ -78,6 +81,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.hoangbkit.pdfkit.demo.ios
         PRODUCT_NAME: PDFKitAudioDemo
+        PRODUCT_MODULE_NAME: PDFKitAudioDemo
         DEVELOPMENT_TEAM: J458WW3452
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: PDFKitAudio Demo
@@ -90,6 +94,43 @@ targets:
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
 
+  PDFKitAudioDemoTests:
+    type: bundle.unit-test
+    platform: macOS
+    deploymentTarget: "15.0"
+    sources: [Tests]
+    dependencies:
+      - target: PDFKitAudioDemo
+      - package: PDFKitAudio
+        product: PDFKitAudio
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.hoangbkit.pdfkit.demo.tests
+        DEVELOPMENT_TEAM: J458WW3452
+        CODE_SIGN_STYLE: Automatic
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_STRICT_CONCURRENCY: complete
+        SWIFT_VERSION: "5.0"
+
+  PDFKitAudioDemo-iOSTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources: [Tests]
+    dependencies:
+      - target: PDFKitAudioDemo-iOS
+      - package: PDFKitAudio
+        product: PDFKitAudio
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.hoangbkit.pdfkit.demo.ios.tests
+        DEVELOPMENT_TEAM: J458WW3452
+        CODE_SIGN_STYLE: Automatic
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_STRICT_CONCURRENCY: complete
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+
 schemes:
   PDFKitAudioDemo:
     build:
@@ -97,6 +138,8 @@ schemes:
         PDFKitAudioDemo: all
     run:
       config: Debug
+    test:
+      targets: [PDFKitAudioDemoTests]
     profile:
       config: Release
     analyze:
@@ -110,6 +153,8 @@ schemes:
         PDFKitAudioDemo-iOS: all
     run:
       config: Debug
+    test:
+      targets: [PDFKitAudioDemo-iOSTests]
     profile:
       config: Release
     analyze:

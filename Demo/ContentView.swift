@@ -1,5 +1,4 @@
 import Foundation
-import PDFKit
 import PDFKitAudio
 import SwiftUI
 import UniformTypeIdentifiers
@@ -12,546 +11,436 @@ import UIKit
 
 struct ContentView: View {
     @StateObject private var model = DemoViewModel()
-#if os(iOS)
     @State private var isImporting = false
-#endif
+    @State private var showsInspector = false
+    @State private var showsOptions = false
+    @State private var isExporting = false
+    @State private var exportDocument = DemoExportDocument(text: "")
+    @State private var exportType = UTType.plainText
+    @State private var exportName = "Output.txt"
 
     var body: some View {
+        platformBody
+            .sheet(isPresented: $showsInspector) {
+                DemoElementInspector(model: model) { showsInspector = false }
+            }
+            .sheet(isPresented: $showsOptions) { DemoConversionControls(model: model) }
+            .fileImporter(isPresented: $isImporting, allowedContentTypes: [.pdf], allowsMultipleSelection: false) { result in
+                switch result {
+                case let .success(urls): if let url = urls.first { model.load(url: url) }
+                case let .failure(error): model.reportFileError(error)
+                }
+            }
+            .fileExporter(isPresented: $isExporting, document: exportDocument, contentType: exportType,
+                          defaultFilename: exportName) { result in
+                if case let .failure(error) = result { model.reportFileError(error) }
+            }
+            .alert("Error", isPresented: Binding(get: { model.errorMessage != nil },
+                set: { if !$0 { model.errorMessage = nil } })) {
+                Button("OK") { model.errorMessage = nil }
+            } message: { Text(model.errorMessage ?? "") }
+            .overlay(alignment: .bottom) {
+                if let notice = model.copyNotice {
+                    Text(notice).font(.callout.bold()).padding(.horizontal, 18).padding(.vertical, 10)
+                        .background(.regularMaterial, in: Capsule()).padding().allowsHitTesting(false)
+                }
+            }
+    }
+
+    @ViewBuilder private var platformBody: some View {
 #if os(macOS)
-        macOSBody
+        NavigationSplitView {
+            sidebar.navigationSplitViewColumnWidth(min: 240, ideal: 300, max: 400)
+        } detail: { detail }
+        .toolbar { ToolbarItemGroup { importActions; parseSettings } }
 #elseif os(iOS)
-        iOSBody
+        NavigationStack {
+            detail
+                .navigationTitle(model.book == nil ? "PDFKitAudio" : model.title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItemGroup(placement: .topBarTrailing) { importActions; parseSettings }
+                }
+        }
 #endif
     }
 
-#if os(macOS)
-    private var macOSBody: some View {
-        NavigationSplitView {
-            sidebar
-                .navigationSplitViewColumnWidth(min: 300, ideal: 360, max: 460)
-        } detail: {
-            detail
+    private var importActions: some View {
+        Group {
+            Menu {
+                ForEach(DemoSample.allCases) { sample in
+                    Button(sample.rawValue) { model.loadSample(sample) }
+                }
+            } label: { Label("Samples", systemImage: "doc.text") }
+            Button(action: openPDF) { Label("Open PDF", systemImage: "folder") }
         }
-        .toolbar {
-            ToolbarItemGroup {
-                Button {
-                    model.loadSamplePDF()
-                } label: {
-                    Label("Use Sample PDF", systemImage: "doc.text")
-                }
+    }
 
-                Button {
-                    model.openPDFPanel()
-                } label: {
-                    Label("Pick PDF File", systemImage: "folder")
-                }
-
-                ocrPicker
-
-                Button {
-                    model.copyAllText()
-                } label: {
-                    Label("Copy All", systemImage: "doc.on.doc")
-                }
-                .disabled(model.book == nil)
+    private var parseSettings: some View {
+        Menu {
+            Picker("OCR", selection: $model.ocrMode) {
+                Text("Auto").tag(OCROptions.auto)
+                Text("Always").tag(OCROptions.always)
+                Text("Never").tag(OCROptions.never)
             }
-        }
-        .alert("Error", isPresented: errorBinding) {
-            Button("OK") { model.errorMessage = nil }
-        } message: {
-            Text(model.errorMessage ?? "")
-        }
+            Picker("Layout", selection: $model.layoutMode) {
+                Text("Auto").tag(PdfLayoutMode.auto)
+                Text("Always").tag(PdfLayoutMode.always)
+                Text("Never").tag(PdfLayoutMode.never)
+            }
+            Button("Reparse Current PDF") { model.reparse() }
+                .disabled(model.sourceURL == nil || model.isParsing || model.isTypedGallery)
+        } label: { Label("Parse Settings", systemImage: "slider.horizontal.3") }
     }
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
-            sidebarHeader
-                .padding(16)
-
-            Divider()
-
             if let book = model.book {
+                documentSummary(book).padding(16)
+                Divider()
                 List(selection: $model.selectedChapterID) {
                     Section("Chapters") {
                         ForEach(book.chapters) { chapter in
-                            chapterRow(chapter)
-                                .tag(chapter.id)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(chapter.title).font(.headline).lineLimit(2)
+                                Text(model.isTypedGallery ? "\(chapter.elements.count) manually authored elements"
+                                    : "Navigation p. \(chapter.pageRange.lowerBound + 1)–\(chapter.pageRange.upperBound + 1) · \(chapter.elements.count) elements")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }.padding(.vertical, 4).tag(chapter.id)
                         }
                     }
-
                     if !book.tableOfContents.isEmpty {
-                        Section("Outline") {
-                            outlineRows(book)
-                        }
+                        Section("Outline") { DemoOutlineRows(items: book.tableOfContents, model: model) }
                     }
                 }
+                Button("Copy Canonical Page Text") { model.copyCanonicalText() }
+                    .font(.caption).padding(16)
             } else {
-                emptyState
-            }
-        }
-    }
-
-    private var sidebarHeader: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if let data = model.book?.coverImageData {
-                CoverImage(data: data)
-                    .frame(maxHeight: 180)
-            }
-
-            Text(model.title)
-                .font(.title2.bold())
-                .lineLimit(3)
-
-            if let book = model.book {
-                Text(book.metadata.authorString)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-
-                metadataSummary(book)
-                provenanceSummary(book)
-            }
-
-            parseProgress
-        }
-    }
-#endif
-
-#if os(iOS)
-    private var iOSBody: some View {
-        NavigationStack {
-            Group {
-                if let book = model.book {
-                    iOSDocumentView(book)
-                } else if model.isParsing {
-                    iOSParsingView
-                } else {
-                    emptyState
-                }
-            }
-            .navigationTitle(model.book == nil ? "PDFKitAudio" : model.title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button {
-                        model.loadSamplePDF()
-                    } label: {
-                        Image(systemName: "doc.text")
-                    }
-                    .accessibilityLabel("Use Sample PDF")
-
-                    Button {
-                        isImporting = true
-                    } label: {
-                        Image(systemName: "folder")
-                    }
-                    .accessibilityLabel("Pick PDF File")
-
-                    Menu {
-                        Picker("OCR", selection: $model.ocrMode) {
-                            Text("Auto").tag(OCROptions.auto)
-                            Text("Always").tag(OCROptions.always)
-                            Text("Never").tag(OCROptions.never)
-                        }
-                    } label: {
-                        Image(systemName: "text.viewfinder")
-                    }
-                    .accessibilityLabel("OCR Mode")
-                }
-            }
-        }
-        .fileImporter(
-            isPresented: $isImporting,
-            allowedContentTypes: [.pdf],
-            allowsMultipleSelection: false
-        ) { result in
-            guard case .success(let urls) = result, let url = urls.first else { return }
-            model.load(url: url)
-        }
-        .alert("Error", isPresented: errorBinding) {
-            Button("OK") { model.errorMessage = nil }
-        } message: {
-            Text(model.errorMessage ?? "")
-        }
-    }
-
-    private var iOSParsingView: some View {
-        VStack(spacing: 16) {
-            ProgressView()
-                .controlSize(.large)
-
-            VStack(spacing: 6) {
-                Text(model.title)
-                    .font(.headline)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.center)
-
-                Text(model.progressLabel)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-
-            if let fraction = model.progress?.pageFractionCompleted {
-                ProgressView(value: fraction)
-                    .frame(maxWidth: 280)
-            }
-        }
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private func iOSDocumentView(_ book: PdfBook) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                if let data = book.coverImageData {
-                    CoverImage(data: data)
-                        .frame(maxWidth: .infinity)
-                        .frame(maxHeight: 220)
-                }
-
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(model.title)
-                        .font(.title2.bold())
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    if !book.metadata.authorString.isEmpty {
-                        Text(book.metadata.authorString)
-                            .foregroundStyle(.secondary)
-                    }
-
-                    metadataSummary(book)
-                    provenanceSummary(book)
-                }
-
-                parseProgress
-
-                Divider()
-
-                chapterPicker(book)
-
-                Picker("View", selection: $model.viewMode) {
-                    ForEach(DemoViewModel.ViewMode.allCases) { mode in
-                        Text(mode.rawValue).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-
-                if let chapter = model.selectedChapter {
-                    iOSChapterContent(chapter)
-                }
-
-                if !book.tableOfContents.isEmpty {
-                    Divider()
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("Outline")
-                            .font(.headline)
-                        outlineRows(book)
-                    }
-                }
-
-                Button {
-                    model.copyAllText()
-                } label: {
-                    Label("Copy All Text", systemImage: "doc.on.doc")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-            }
-            .padding()
-        }
-    }
-
-    private func chapterPicker(_ book: PdfBook) -> some View {
-        Menu {
-            ForEach(book.chapters) { chapter in
-                Button {
-                    model.selectedChapterID = chapter.id
-                } label: {
-                    Text(chapter.title)
-                }
-            }
-        } label: {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Chapter")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text(model.selectedChapter?.title ?? "Select Chapter")
-                        .font(.headline)
-                        .lineLimit(1)
-                }
+                Text("PDFKitAudio").font(.title2.bold()).padding(20)
+                Text("Paragraphs, source attribution and configurable exports.")
+                    .font(.callout).foregroundStyle(.secondary).padding(.horizontal, 20)
                 Spacer()
-                Image(systemName: "chevron.up.chevron.down")
-                    .foregroundStyle(.secondary)
             }
-            .padding(12)
-            .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
         }
-        .buttonStyle(.plain)
     }
 
-    @ViewBuilder
-    private func iOSChapterContent(_ chapter: PdfChapter) -> some View {
+    @ViewBuilder private var detail: some View {
+        if model.isParsing {
+            parsingView
+        } else if let book = model.book {
+            VStack(spacing: 0) {
+#if os(iOS)
+                DisclosureGroup("Document Details") {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            documentSummary(book).padding(.vertical, 8)
+                            if !book.tableOfContents.isEmpty { DemoOutlineRows(items: book.tableOfContents, model: model) }
+                            Button("Copy Canonical Page Text") { model.copyCanonicalText() }.padding(.top, 8)
+                        }
+                    }.frame(maxHeight: 260)
+                }.font(.callout).padding(.horizontal, 16).padding(.top, 12)
+#endif
+                workspaceHeader(book)
+                Divider()
+                workspaceContent
+            }
+        } else {
+            emptyState
+        }
+    }
+
+    private func workspaceHeader(_ book: PdfBook) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Pages \(chapter.pageRange.lowerBound + 1)–\(chapter.pageRange.upperBound + 1)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button {
-                    model.copySelectedChapterText()
+                Menu {
+                    ForEach(book.chapters) { chapter in
+                        Button(chapter.title) { model.selectedChapterID = chapter.id }
+                    }
                 } label: {
-                    Label("Copy", systemImage: "doc.on.doc")
+                    HStack {
+                        Text(model.selectedChapter?.title ?? "No Chapter").font(.headline).lineLimit(1)
+                        Image(systemName: "chevron.up.chevron.down").font(.caption)
+                    }
+                }.disabled(book.chapters.isEmpty)
+                Spacer()
+                if model.viewMode == .read || model.viewMode == .inspect || model.viewMode == .export {
+                    Picker("Scope", selection: $model.scope) {
+                        ForEach(DemoViewModel.Scope.allCases) { Text($0.rawValue).tag($0) }
+                    }.pickerStyle(.menu).labelsHidden().accessibilityLabel("Content Scope")
                 }
-                .buttonStyle(.borderless)
             }
+            Picker("View", selection: $model.viewMode) {
+                ForEach(DemoViewModel.ViewMode.allCases) { Text($0.rawValue).tag($0) }
+            }
+#if os(macOS)
+            .pickerStyle(.segmented)
+#else
+            .pickerStyle(.menu)
+#endif
+            if let description = model.exampleDescription {
+                Text(description).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }.padding(16)
+    }
 
-            switch model.viewMode {
-            case .plain:
-                Text(chapter.plainText)
-                    .font(.system(.body, design: .serif))
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+    @ViewBuilder private var workspaceContent: some View {
+        switch model.viewMode {
+        case .read: reader
+        case .inspect: elementList
+        case .source: sourceView
+        case .export: exportView
+        case .legacy: legacyView
+        }
+    }
 
-            case .pdf:
-                if let url = model.sourceURL {
-                    PDFKitView(url: url, pageIndex: chapter.pageRange.lowerBound)
-                        .frame(minHeight: 520)
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
+    private var reader: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 28) {
+                Text("Semantic content · all element kinds").font(.caption).foregroundStyle(.secondary)
+                if model.scopedChapters.isEmpty {
+                    ContentUnavailableView("No Semantic Chapters", systemImage: "doc.text",
+                        description: Text("Use Source to inspect available page text."))
                 }
-
-            case .audiobook:
-                let chunks = chapter.ttsChunks()
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("TTS Chunks · \(chunks.count)")
-                        .font(.headline)
-
-                    ForEach(Array(chunks.enumerated()), id: \.offset) { index, chunk in
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Segment \(index + 1) · \(chunk.count) chars")
-                                .font(.caption.bold())
-                                .foregroundStyle(.secondary)
-                            Text(chunk)
-                                .font(.callout)
-                                .textSelection(.enabled)
+                ForEach(model.scopedChapters) { chapter in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(chapter.title).font(.title3.bold())
+                        if chapter.elements.isEmpty {
+                            Text("No semantic elements owned by this section. A paragraph may continue from an earlier section; inspect Document scope.")
+                                .font(.callout).foregroundStyle(.secondary)
                         }
-                        .padding(12)
-                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+                    }
+                    ForEach(chapter.elements) { element in
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(element.kind.demoTitle).font(.caption).foregroundStyle(.secondary)
+                                Spacer()
+                                Button {
+                                    inspect(element)
+                                } label: {
+                                    Label(sourceLabel(element), systemImage: "info.circle")
+                                        .font(.caption)
+                                }.buttonStyle(.borderless).accessibilityLabel("Inspect \(element.kind.demoTitle)")
+                            }
+                            DemoElementBody(element: element).textSelection(.enabled)
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            }.padding(24).frame(maxWidth: 860, alignment: .leading).frame(maxWidth: .infinity)
+        }
+    }
+
+    private var elementList: some View {
+        List {
+            Section {
+                Text("Tap an element to inspect its text, boundary evidence and every source span. Source navigation follows actual contributing pages, including pages outside synthetic navigation ranges.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            ForEach(model.scopedChapters) { chapter in
+                Section(chapter.title) {
+                    if chapter.elements.isEmpty { Text("No owned elements. Try Document scope.").foregroundStyle(.secondary) }
+                    ForEach(Array(chapter.elements.enumerated()), id: \.element.id) { index, element in
+                        Button { inspect(element) } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    Text("\(index + 1). \(element.kind.demoTitle)").font(.headline)
+                                    Spacer()
+                                    Text(sourceLabel(element)).font(.caption).foregroundStyle(.secondary)
+                                }
+                                Text(element.text).font(.callout).lineLimit(3)
+                                if let boundary = element.leadingBoundary {
+                                    Text("Leading: \(boundary.decision.rawValue) · \(element.continuations.count) internal joins")
+                                        .font(.caption).foregroundStyle(boundary.decision == .unresolved ? Color.orange : Color.secondary)
+                                } else {
+                                    Text("Leading: unspecified · \(element.continuations.count) internal joins")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                            }.padding(.vertical, 6).contentShape(Rectangle())
+                        }.buttonStyle(.plain)
                     }
                 }
             }
+        }.listStyle(.plain)
+    }
+
+    private var sourceView: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let book = model.book, !book.pages.isEmpty {
+                HStack {
+                    Picker("Page", selection: $model.selectedPageIndex) {
+                        ForEach(book.pages, id: \.pageIndex) { page in Text("Page \(page.pageIndex + 1)").tag(page.pageIndex) }
+                    }.pickerStyle(.menu)
+                    Spacer()
+                    Picker("Source", selection: $model.sourceMode) {
+                        ForEach(DemoViewModel.SourceMode.allCases) { Text($0.rawValue).tag($0) }
+                    }.pickerStyle(.menu)
+                }.padding(.horizontal, 16).padding(.top, 12)
+                if let page = model.selectedPage {
+                    Text("Page \(page.pageIndex + 1) · selected \(page.extractionSource.rawValue) · extraction confidence \(Int(page.confidence * 100))%")
+                        .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 16)
+                    switch model.sourceMode {
+                    case .pdf:
+                        if let url = model.sourceURL {
+                            DemoPDFView(url: url, pageIndex: $model.selectedPageIndex)
+                        } else {
+                            ContentUnavailableView("No Source PDF", systemImage: "doc")
+                        }
+                    case .selectedText:
+                        sourceText(page)
+                    case .nativeText:
+                        rawText(page.nativeText.isEmpty ? "Raw native text is empty (or retention was disabled)." : page.nativeText,
+                                note: "Raw PDFKit text before source selection and document cleanup. It can differ from the selected OCR/layout text.")
+                    }
+                } else {
+                    ContentUnavailableView("Page Unavailable", systemImage: "doc")
+                }
+            } else {
+                ContentUnavailableView("No Source Pages", systemImage: "doc",
+                    description: Text("The typed gallery is manually authored and has no PDF provenance."))
+            }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func sourceText(_ page: PdfPageContent) -> some View {
+        let span = model.selectedSpan.flatMap { $0.pageIndex == page.pageIndex ? $0 : nil }
+        let highlighted: Text
+        if let span, (try? span.sourceText(in: page)) != nil, let range = Range(span.sourceRange.nsRange, in: page.text) {
+            highlighted = Text(String(page.text[..<range.lowerBound]))
+                + Text(String(page.text[range])).foregroundColor(.orange)
+                + Text(String(page.text[range.upperBound...]))
+        } else { highlighted = Text(page.text) }
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Canonical selected page text after layout/source selection and cleanup. Physical wraps can remain here; Read shows normalized semantic content.")
+                    .font(.caption).foregroundStyle(.secondary)
+                if let span {
+                    Text("Selected UTF-16 interval [\(span.sourceRange.location), \(span.sourceRange.upperBound)) is orange.")
+                        .font(.caption).foregroundStyle(.orange)
+                }
+                Button("Copy Page Text") { model.copy(page.text) }
+                highlighted.font(.body.monospaced()).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }.padding(20)
         }
     }
-#endif
 
-    private var ocrPicker: some View {
-        Picker("OCR", selection: $model.ocrMode) {
-            Text("Auto").tag(OCROptions.auto)
-            Text("Always").tag(OCROptions.always)
-            Text("Never").tag(OCROptions.never)
+    private var exportView: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 10) {
+                Picker("Format", selection: $model.format) {
+                    ForEach(DemoViewModel.ExportFormat.allCases) { Text($0.rawValue).tag($0) }
+                }.pickerStyle(.segmented)
+                HStack {
+                    Button { showsOptions = true } label: { Label("Options", systemImage: "line.3.horizontal.decrease") }
+                    Spacer()
+                    Button("Copy") { model.copyOutput() }.disabled(!model.canExport)
+                    Button("Export…", action: export).disabled(!model.canExport)
+                }
+                Text("\(model.scope.rawValue) · \(model.filterMode.rawValue)\(model.filterMode == .all ? " kinds" : " \(model.filterKinds.count) kinds") · chapter titles \(model.includeChapterTitles ? "on" : "off")")
+                    .font(.caption).foregroundStyle(.secondary)
+                if model.format == .html {
+                    Picker("HTML View", selection: $model.showsHTMLPreview) {
+                        Text("Preview").tag(true)
+                        Text("Source").tag(false)
+                    }.pickerStyle(.segmented)
+                }
+            }.padding(16)
+            Divider()
+            if model.isConverting {
+                VStack(spacing: 8) { ProgressView(); Text("Converting…").foregroundStyle(.secondary) }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if model.generatedOutput.isEmpty {
+                ContentUnavailableView("Empty Output", systemImage: "line.3.horizontal.decrease.circle",
+                    description: Text("No content remains with these options. Copy and export will produce an empty file."))
+            } else if model.format == .html && model.showsHTMLPreview {
+                DemoHTMLView(html: model.generatedOutput)
+            } else {
+                rawText(model.generatedOutput, note: "Exact generated \(model.format.rawValue) output. Copy and Export use this same string and current options.")
+            }
         }
-        .pickerStyle(.menu)
+    }
+
+    private var legacyView: some View {
+        List {
+            Section {
+                Text("Legacy TTS helper preview. These chunks do not define semantic paragraph boundaries or conversion output; apps own speech chunking.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            if model.isPreparingLegacy {
+                ProgressView("Preparing legacy chunks…")
+            } else {
+                Section("\(model.legacyChunks.count) chunks · selected chapter") {
+                    ForEach(Array(model.legacyChunks.enumerated()), id: \.offset) { index, chunk in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Segment \(index + 1) · \(chunk.count) characters").font(.caption).foregroundStyle(.secondary)
+                            Text(chunk).textSelection(.enabled)
+                        }.padding(.vertical, 6)
+                    }
+                }
+            }
+        }.listStyle(.plain)
+    }
+
+    private func rawText(_ text: String, note: String) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text(note).font(.caption).foregroundStyle(.secondary)
+                Text(text).font(.body.monospaced()).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+            }.padding(20)
+        }
+    }
+
+    private func documentSummary(_ book: PdfBook) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let data = book.coverImageData { DemoCoverImage(data: data).frame(maxHeight: 130) }
+            Text(model.title).font(.title2.bold()).lineLimit(3)
+            Text(book.metadata.authorString).font(.callout).foregroundStyle(.secondary)
+            Text("\(book.pages.count) source pages · \(book.chapters.count) chapters · \(book.totalWords) words")
+                .font(.caption).foregroundStyle(.secondary)
+            Text("Native \(book.pages.filter { $0.extractionSource == .native }.count) · OCR \(book.ocrPageCount) · Empty \(book.emptyPageCount)")
+                .font(.caption).foregroundStyle(.secondary)
+            if model.isTypedGallery { Label("Manually Authored Elements", systemImage: "square.and.pencil").font(.caption.bold()) }
+        }
+    }
+
+    private var parsingView: some View {
+        VStack(spacing: 16) {
+            ProgressView().controlSize(.large)
+            Text(model.title).font(.headline)
+            Text(model.progressLabel).foregroundStyle(.secondary)
+            if let fraction = model.progress?.pageFractionCompleted { ProgressView(value: fraction).frame(maxWidth: 280) }
+            Button("Cancel") { model.cancelParsing() }.buttonStyle(.bordered)
+        }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var emptyState: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "doc.text.magnifyingglass")
-                .font(.system(size: 44))
-                .foregroundStyle(.secondary)
-            Text("Open a PDF")
-                .font(.headline)
-            Text("Inspect native text, selective Vision OCR, layout reconstruction, chapters, and TTS-ready output.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 24)
-            HStack(spacing: 10) {
-                Button("Use Sample PDF") {
-                    model.loadSamplePDF()
-                }
-                .buttonStyle(.borderedProminent)
-
-                Button("Pick PDF File") {
-                    openPDF()
-                }
-                .buttonStyle(.bordered)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(20)
+        VStack(spacing: 18) {
+            Image(systemName: "doc.text.magnifyingglass").font(.system(size: 48)).foregroundStyle(.secondary)
+            Text("Read the paragraph, inspect its source").font(.title2.bold()).multilineTextAlignment(.center)
+            Text("Open a PDF to compare physical page text with semantic paragraphs and configurable text, Markdown and HTML output.")
+                .foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 480)
+            Button("Use Sample PDF") { model.loadSample(.bundled) }.buttonStyle(.borderedProminent)
+            HStack {
+                importActions
+            }.buttonStyle(.bordered)
+            Text("OCR and layout settings apply on the next import or Reparse.").font(.caption).foregroundStyle(.secondary)
+        }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    @ViewBuilder
-    private func chapterRow(_ chapter: PdfChapter) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(chapter.title)
-                .font(.headline)
-                .lineLimit(2)
-            HStack(spacing: 8) {
-                Text("p.\(chapter.pageRange.lowerBound + 1)–\(chapter.pageRange.upperBound + 1)")
-                if chapter.isOCRSourced {
-                    Text("OCR \(Int(chapter.confidence * 100))%")
-                        .foregroundStyle(.orange)
-                }
-                Text("\(chapter.wordCount) words")
-            }
-            .font(.caption)
-            .foregroundStyle(.secondary)
-        }
-        .padding(.vertical, 3)
+    private func sourceLabel(_ element: PdfSemanticElement) -> String {
+        let pages = element.sourcePageIndexes
+        if pages.isEmpty { return "No source" }
+        if pages.count == 1 { return "p. \(pages[0] + 1)" }
+        return "\(pages.count) pages"
     }
-
-    @ViewBuilder
-    private func outlineRows(_ book: PdfBook) -> some View {
-        ForEach(book.tableOfContents.prefix(30)) { item in
-            Button {
-                model.selectOutlineItem(item)
-            } label: {
-                HStack {
-                    Text(item.title)
-                        .lineLimit(1)
-                    Spacer()
-                    if let page = item.pageIndex {
-                        Text("\(page + 1)")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-            .buttonStyle(.plain)
-        }
+    private func inspect(_ element: PdfSemanticElement) { model.inspect(element); showsInspector = true }
+    private func export() {
+        guard model.canExport else { return }
+        // Snapshot preview bytes/type/name before presenting the platform exporter.
+        exportDocument = DemoExportDocument(text: model.generatedOutput)
+        exportType = model.format.contentType
+        exportName = model.exportFilename
+        isExporting = true
     }
-
-    private func metadataSummary(_ book: PdfBook) -> some View {
-        HStack(spacing: 12) {
-            Label("\(book.metadata.pageCount)", systemImage: "doc")
-            Label("\(book.chapters.count)", systemImage: "list.bullet.rectangle")
-            Label("\(book.totalWords)", systemImage: "text.word.spacing")
-        }
-        .font(.caption)
-        .foregroundStyle(.secondary)
-    }
-
-    private func provenanceSummary(_ book: PdfBook) -> some View {
-        Text("Native \(model.nativePageCount) · OCR \(book.ocrPageCount) · Empty \(model.emptyPageCount)")
-            .font(.caption)
-            .foregroundStyle(.secondary)
-    }
-
-    @ViewBuilder
-    private var parseProgress: some View {
-        if model.isParsing {
-            VStack(alignment: .leading, spacing: 5) {
-                if let fraction = model.progress?.pageFractionCompleted {
-                    ProgressView(value: fraction)
-                        .controlSize(.small)
-                } else {
-                    ProgressView()
-                        .controlSize(.small)
-                }
-                Text(model.progressLabel)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        }
-    }
-
-#if os(macOS)
-    private var detail: some View {
-        Group {
-            if let chapter = model.selectedChapter {
-                VStack(spacing: 0) {
-                    detailHeader(chapter)
-                    Divider()
-
-                    switch model.viewMode {
-                    case .plain:
-                        ScrollView {
-                            Text(chapter.plainText)
-                                .font(.system(.body, design: .serif))
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(24)
-                        }
-
-                    case .pdf:
-                        if let url = model.sourceURL {
-                            PDFKitView(url: url, pageIndex: chapter.pageRange.lowerBound)
-                        } else {
-                            ContentUnavailableView("No PDF", systemImage: "doc")
-                        }
-
-                    case .audiobook:
-                        audiobookView(chapter)
-                    }
-                }
-            } else {
-                ContentUnavailableView(
-                    "No Chapter Selected",
-                    systemImage: "doc.text",
-                    description: Text("Open a PDF to inspect parsed output.")
-                )
-            }
-        }
-    }
-
-    private func detailHeader(_ chapter: PdfChapter) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(chapter.title)
-                        .font(.title.bold())
-                        .lineLimit(2)
-                    Text("Pages \(chapter.pageRange.lowerBound + 1)–\(chapter.pageRange.upperBound + 1) · \(chapter.wordCount) words")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-
-                Spacer()
-
-                Button {
-                    model.copySelectedChapterText()
-                } label: {
-                    Label("Copy", systemImage: "doc.on.doc")
-                }
-            }
-
-            Picker("View", selection: $model.viewMode) {
-                ForEach(DemoViewModel.ViewMode.allCases) { mode in
-                    Text(mode.rawValue).tag(mode)
-                }
-            }
-            .pickerStyle(.segmented)
-        }
-        .padding(20)
-    }
-
-    private func audiobookView(_ chapter: PdfChapter) -> some View {
-        let chunks = chapter.ttsChunks()
-        return List {
-            Section("TTS Chunks · \(chunks.count)") {
-                ForEach(Array(chunks.enumerated()), id: \.offset) { index, chunk in
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Segment \(index + 1) · \(chunk.count) chars")
-                            .font(.caption.bold())
-                            .foregroundStyle(.secondary)
-                        Text(chunk)
-                            .font(.callout)
-                            .textSelection(.enabled)
-                    }
-                    .padding(.vertical, 4)
-                }
-            }
-        }
-    }
-#endif
-
-    private var errorBinding: Binding<Bool> {
-        Binding(
-            get: { model.errorMessage != nil },
-            set: { if !$0 { model.errorMessage = nil } }
-        )
-    }
-
     private func openPDF() {
 #if os(macOS)
         model.openPDFPanel()
@@ -561,74 +450,36 @@ struct ContentView: View {
     }
 }
 
-private struct CoverImage: View {
+private struct DemoCoverImage: View {
     let data: Data
-
     var body: some View {
 #if os(macOS)
-        if let image = NSImage(data: data) {
-            Image(nsImage: image)
-                .resizable()
-                .scaledToFit()
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-        }
+        if let image = NSImage(data: data) { Image(nsImage: image).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 10)) }
 #elseif os(iOS)
-        if let image = UIImage(data: data) {
-            Image(uiImage: image)
-                .resizable()
-                .scaledToFit()
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-        }
+        if let image = UIImage(data: data) { Image(uiImage: image).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 10)) }
 #endif
     }
 }
 
-#if os(macOS)
-private struct PDFKitView: NSViewRepresentable {
-    let url: URL
-    let pageIndex: Int
-
-    func makeNSView(context: Context) -> PDFView {
-        let view = PDFView()
-        view.autoScales = true
-        view.displayMode = .singlePageContinuous
-        return view
-    }
-
-    func updateNSView(_ view: PDFView, context: Context) {
-        if view.document?.documentURL != url {
-            view.document = PDFDocument(url: url)
-        }
-        if let page = view.document?.page(at: pageIndex) {
-            view.go(to: page)
-        }
-    }
-}
-#elseif os(iOS)
-private struct PDFKitView: UIViewRepresentable {
-    let url: URL
-    let pageIndex: Int
-
-    func makeUIView(context: Context) -> PDFView {
-        let view = PDFView()
-        view.autoScales = true
-        view.displayMode = .singlePageContinuous
-        return view
-    }
-
-    func updateUIView(_ view: PDFView, context: Context) {
-        if view.document?.documentURL != url {
-            view.document = PDFDocument(url: url)
-        }
-        if let page = view.document?.page(at: pageIndex) {
-            view.go(to: page)
+private struct DemoOutlineRows: View {
+    let items: [PdfTOCItem]
+    @ObservedObject var model: DemoViewModel
+    var body: some View {
+        ForEach(items) { item in
+            VStack(alignment: .leading, spacing: 6) {
+                Button { model.selectOutlineItem(item) } label: {
+                    HStack {
+                        Text(item.title).lineLimit(2)
+                        Spacer()
+                        if let page = item.pageIndex { Text("\(page + 1)").foregroundStyle(.secondary) }
+                    }
+                }.buttonStyle(.plain).disabled(item.pageIndex == nil)
+                if !item.children.isEmpty {
+                    DisclosureGroup("Subsections") { DemoOutlineRows(items: item.children, model: model) }
+                }
+            }
         }
     }
 }
-#endif
 
-struct ContentView_Previews: PreviewProvider {
-    static var previews: some View {
-        ContentView()
-    }
-}
+#Preview { ContentView() }

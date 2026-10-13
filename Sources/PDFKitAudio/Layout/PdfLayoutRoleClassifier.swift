@@ -51,7 +51,7 @@ enum PdfLayoutRoleClassifier {
                 assignments.append(.init(blockID: block.id, role: .caption, confidence: caption.score, signals: caption.signals)); continue
             }
 
-            let pullQuote = pullQuoteScore(block, medianFont: pageMedianFont)
+            let pullQuote = pullQuoteScore(block, blocks: valid, medianFont: pageMedianFont)
             if pullQuote.score >= 0.72 {
                 assignments.append(.init(blockID: block.id, role: .pullQuote, confidence: pullQuote.score, signals: pullQuote.signals)); continue
             }
@@ -119,8 +119,11 @@ enum PdfLayoutRoleClassifier {
         return s.final
     }
 
-    private static func pullQuoteScore(_ block: PdfLayoutBlock, medianFont: CGFloat) -> Score {
+    private static func pullQuoteScore(_ block: PdfLayoutBlock, blocks: [PdfLayoutBlock], medianFont: CGFloat) -> Score {
         var s = Score(score: 0.02)
+        // A page's sole text block supplies no independent callout context.
+        // Normal prose can appear narrow/centered on a larger or mirrored page.
+        guard blocks.count > 1 else { return s }
         let font = blockFontSize(block) ?? 0
         if block.rect.minY < 0.60 { s.add(0.12, "inside body region rather than caption zone") }
         if block.rect.width <= 0.35 { s.add(0.24, "narrow isolated block") }

@@ -21,7 +21,10 @@ final class PdfPlainTextParagraphTests: XCTestCase {
         let parser = PdfParser(configuration: .init(ocr: .init(mode: .never), extractCoverImage: false))
         let book = try parser.parse(data: data)
         XCTAssertEqual(book.pages.map(\.text), [expected])
-        XCTAssertEqual(book.chapters.map(\.plainText), [expected])
+        let semanticBody = body.replacingOccurrences(of: "\n", with: " ")
+        let semanticExpected = ["Single Column Article", "Section One", semanticBody,
+                                "Section Two", semanticBody, "Section Three", semanticBody].joined(separator: "\n\n")
+        XCTAssertEqual(book.chapters.map(\.plainText), [semanticExpected])
         XCTAssertEqual(book.allPlainText(), expected)
         let repeated = try await parser.parseAsync(data: data)
         XCTAssertEqual(repeated.pages, book.pages)
@@ -40,7 +43,8 @@ final class PdfPlainTextParagraphTests: XCTestCase {
             ocrRecognizer: { _, _ in .init(text: source, confidence: 1) })
         let book = try parser.parse(data: data)
         XCTAssertEqual(book.pages.map(\.text), [expected, expected])
-        XCTAssertEqual(book.chapters.map(\.plainText), [expected + "\n\n" + expected])
+        // Missing OCR geometry leaves an unresolved source-page transition.
+        XCTAssertEqual(book.chapters.map(\.plainText), [expected + "\n" + expected])
         XCTAssertEqual(book.allPlainText(), expected + "\n\n" + expected)
         XCTAssertEqual(book.pages, try parser.parse(data: data).pages)
     }
@@ -61,20 +65,21 @@ final class PdfPlainTextParagraphTests: XCTestCase {
         let document = try XCTUnwrap(PDFDocument(data: data))
         let raw = try XCTUnwrap(document.page(at: 0)?.string)
         let expected = paragraphs.map { $0.joined(separator: "\n") }.joined(separator: "\n\n")
+        let semanticExpected = paragraphs.map { $0.joined(separator: " ") }.joined(separator: "\n\n")
         func parser(_ mode: PdfLayoutMode) -> PdfParser {
             PdfParser(configuration: .init(ocr: .init(mode: .never), layout: .init(mode: mode),
                 cleanup: .minimal, extractCoverImage: false))
         }
         let automatic = try parser(.auto).parse(data: data)
         XCTAssertEqual(automatic.pages.first?.text, expected)
-        XCTAssertEqual(automatic.chapters.first?.plainText, expected)
+        XCTAssertEqual(automatic.chapters.first?.plainText, semanticExpected)
         XCTAssertEqual(automatic.allPlainText(), expected)
         XCTAssertEqual(automatic.pages, try parser(.auto).parse(data: data).pages)
         XCTAssertEqual(try parser(.never).parse(data: data).pages.first?.text,
             PdfTextCleaner.cleanPage(raw, configuration: .minimal))
         let analyzed = try parser(.always).parse(data: data)
         XCTAssertEqual(analyzed.pages.first?.text, expected)
-        XCTAssertEqual(analyzed.chapters.first?.plainText, expected)
+        XCTAssertEqual(analyzed.chapters.first?.plainText, semanticExpected)
         XCTAssertEqual(analyzed.pages, try parser(.always).parse(data: data).pages)
     }
 

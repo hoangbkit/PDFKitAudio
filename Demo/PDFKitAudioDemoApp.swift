@@ -6,7 +6,7 @@ struct PDFKitAudioDemoApp: App {
         WindowGroup {
 #if os(macOS)
             ContentView()
-                .frame(minWidth: 1_000, minHeight: 650)
+                .frame(minWidth: 850, minHeight: 600)
 #else
             ContentView()
 #endif

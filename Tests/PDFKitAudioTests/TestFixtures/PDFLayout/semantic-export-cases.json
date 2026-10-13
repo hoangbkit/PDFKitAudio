@@ -1,0 +1,74 @@
+[
+  {
+    "name": "leading paragraph break",
+    "kind": "paragraph",
+    "text": "\n*literal* & <tag>",
+    "markdown": "<br>\\*literal\\* \\& \\<tag\\>",
+    "html": "<p><br>\n*literal* &amp; &lt;tag&gt;</p>",
+    "visible": "\n*literal* & <tag>",
+    "markdownTag": "p"
+  },
+  {
+    "name": "setext-looking paragraph",
+    "kind": "paragraph",
+    "text": "Title\n===\n*literal*",
+    "markdown": "Title<br>===<br>\\*literal\\*",
+    "html": "<p>Title<br>\n===<br>\n*literal*</p>",
+    "visible": "Title\n===\n*literal*",
+    "markdownTag": "p"
+  },
+  {
+    "name": "multiple leading breaks and indentation",
+    "kind": "paragraph",
+    "text": "\n\n# literal\n    *words*",
+    "markdown": "<br><br>\\# literal<br>&#32;&#32;&#32;&#32;\\*words\\*",
+    "html": "<p><br>\n<br>\n# literal<br>\n    *words*</p>",
+    "visible": "\n\n# literal\n    *words*",
+    "markdownTag": "p"
+  },
+  {
+    "name": "preserved leading LF",
+    "kind": "preservedContent",
+    "text": "\n  A & <B>\n",
+    "markdown": "```text\n\n  A & <B>\n```",
+    "html": "<pre class=\"preserved-content\">\n\n  A &amp; &lt;B&gt;\n</pre>",
+    "visible": "\n  A & <B>\n",
+    "markdownTag": "pre"
+  },
+  {
+    "name": "table leading CRLF",
+    "kind": "table",
+    "text": "\r\nA\tB\r\n1\t2\r\n",
+    "markdown": "```text\n\nA\tB\n1\t2\n```",
+    "html": "<pre class=\"table\">\n\r\nA\tB\r\n1\t2\r\n</pre>",
+    "visible": "\nA\tB\n1\t2\n",
+    "markdownTag": "pre"
+  },
+  {
+    "name": "poetry leading CR",
+    "kind": "poetry",
+    "text": "\rFirst\rSecond\r",
+    "markdown": "```text\n\nFirst\nSecond\n```",
+    "html": "<pre class=\"poetry\">\n\rFirst\rSecond\r</pre>",
+    "visible": "\nFirst\nSecond\n",
+    "markdownTag": "pre"
+  },
+  {
+    "name": "formula leading LF",
+    "kind": "formula",
+    "text": "\n x = y\n",
+    "markdown": "```text\n\n x = y\n```",
+    "html": "<pre class=\"formula\">\n\n x = y\n</pre>",
+    "visible": "\n x = y\n",
+    "markdownTag": "pre"
+  },
+  {
+    "name": "code leading LF",
+    "kind": "code",
+    "text": "\nlet x = \"<ok>\"\n",
+    "markdown": "```swift\n\nlet x = \"<ok>\"\n```",
+    "html": "<pre><code class=\"language-swift\">\nlet x = &quot;&lt;ok&gt;&quot;\n</code></pre>",
+    "visible": "\nlet x = \"<ok>\"\n",
+    "markdownTag": "pre"
+  }
+]

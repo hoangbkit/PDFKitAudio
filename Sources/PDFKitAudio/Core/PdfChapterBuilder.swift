@@ -246,6 +246,7 @@ enum PdfChapterBuilder {
         let chunkSize = 25
         var chapters: [PdfChapter] = []
         var order = 0
+        var semanticOwners: [Int: Int] = [:]
 
         for startOffset in stride(from: 0, to: pages.count, by: chunkSize) {
             let endOffset = min(startOffset + chunkSize, pages.count)
@@ -260,9 +261,12 @@ enum PdfChapterBuilder {
                 title: title,
                 range: firstPage.pageIndex...lastPage.pageIndex,
                 order: order,
-                pages: sourcePages
+                pages: sourcePages,
+                elements: [],
+                convertsContent: false
             ) {
                 chapters.append(chapter)
+                for page in sourcePages { semanticOwners[page.pageIndex] = order }
                 order += 1
             }
         }
@@ -271,26 +275,36 @@ enum PdfChapterBuilder {
            let firstPage = pages.first,
            let lastPage = pages.last {
             let allText = selectedText(from: pages)
-            let html = PdfTextCleaner.htmlWrap(allText, title: "Full Text")
-            return [PdfChapter(
+            return [convertedChapter(PdfChapter(
                 title: "Full Text",
                 pageRange: firstPage.pageIndex...lastPage.pageIndex,
                 order: 0,
                 plainText: allText,
-                htmlPreview: html,
+                htmlPreview: "",
                 confidence: averageConfidence(of: pages),
-                isOCRSourced: pages.contains { $0.isOCRSourced }
-            )]
+                isOCRSourced: pages.contains { $0.isOCRSourced },
+                elements: PdfSemanticContentBuilder.elements(from: pages)
+            ), pages: pages)]
         }
 
-        return chapters
+        // Infer continuity before synthetic navigation grouping. A logical
+        // paragraph belongs to the section containing its first source page.
+        var assigned = Array(repeating: [PdfSemanticElement](), count: chapters.count)
+        for entry in PdfSemanticContentBuilder.entries(from: pages) {
+            if let owner = semanticOwners[entry.startPageIndex] { assigned[owner].append(entry.element) }
+        }
+        return chapters.enumerated().map { index, chapter in
+            convertedChapter(chapter, elements: assigned[index], pages: pages)
+        }
     }
 
     private static func makeChapter(
         title: String,
         range: ClosedRange<Int>,
         order: Int,
-        pages: [PdfPageContent]
+        pages: [PdfPageContent],
+        elements: [PdfSemanticElement]? = nil,
+        convertsContent: Bool = true
     ) -> PdfChapter? {
         let sourcePages = pages.filter { range.contains($0.pageIndex) }
         guard !sourcePages.isEmpty else { return nil }
@@ -298,15 +312,36 @@ enum PdfChapterBuilder {
         let text = selectedText(from: sourcePages)
         guard !text.isEmpty else { return nil }
 
-        return PdfChapter(
+        // Seed identity from the original canonical navigation text, keeping
+        // parsed IDs stable while adopting semantic text and presentation.
+        let chapter = PdfChapter(
             title: title,
             pageRange: range,
             order: order,
             plainText: text,
-            htmlPreview: PdfTextCleaner.htmlWrap(text, title: title),
+            htmlPreview: "",
             confidence: averageConfidence(of: sourcePages),
-            isOCRSourced: sourcePages.contains { $0.isOCRSourced }
+            isOCRSourced: sourcePages.contains { $0.isOCRSourced },
+            elements: elements ?? PdfSemanticContentBuilder.elements(from: sourcePages)
         )
+        // Synthetic prototypes only seed navigation identity. Their assigned
+        // semantic content is converted once after global continuity assembly.
+        return convertsContent ? convertedChapter(chapter, pages: pages) : chapter
+    }
+
+    private static func convertedChapter(_ chapter: PdfChapter, elements: [PdfSemanticElement]? = nil,
+                                         pages: [PdfPageContent]) -> PdfChapter {
+        let content = elements ?? chapter.elements
+        let semantic = PdfSemanticChapter(id: chapter.id, title: chapter.title, order: chapter.order, elements: content)
+        let indexes = Set(content.flatMap { $0.sourceSpans.map(\.pageIndex) })
+        let contributing = pages.filter { indexes.contains($0.pageIndex) }
+        let previewOptions = PdfConversionOptions(includeChapterTitles: true,
+            html: .init(format: .document, includesDefaultStyles: true))
+        return PdfChapter(id: chapter.id, title: chapter.title, pageRange: chapter.pageRange, order: chapter.order,
+            plainText: semantic.toPlainText(), htmlPreview: semantic.toHTML(options: previewOptions),
+            confidence: contributing.isEmpty ? chapter.confidence : averageConfidence(of: contributing),
+            isOCRSourced: contributing.isEmpty ? chapter.isOCRSourced : contributing.contains { $0.isOCRSourced },
+            elements: content)
     }
 
     private static func selectedText(from pages: [PdfPageContent]) -> String {

@@ -40,4 +40,13 @@ struct PdfLayoutStyleHints {
     let fontSize: CGFloat?
     let isBold: Bool?
     let isItalic: Bool?
+    /// Run-length weighted size for semantics. Legacy layout hints stay unchanged.
+    let semanticFontSize: CGFloat?
+
+    init(fontSize: CGFloat?, isBold: Bool?, isItalic: Bool?, semanticFontSize: CGFloat? = nil) {
+        self.fontSize = fontSize
+        self.isBold = isBold
+        self.isItalic = isItalic
+        self.semanticFontSize = semanticFontSize
+    }
 }

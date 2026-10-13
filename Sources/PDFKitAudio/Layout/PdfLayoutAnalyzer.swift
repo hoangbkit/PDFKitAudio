@@ -2,15 +2,16 @@ import Foundation
 
 /// Page-local orchestration for the geometry-first layout pipeline.
 ///
-/// This type deliberately returns only selected text plus compact document-level
-/// fingerprints. Full fragment/line/block graphs die with the page so parser
-/// memory remains bounded for long documents.
+/// This type returns selected text, document fingerprints and page-local semantic
+/// candidates. The parser immediately reduces candidates to ranges/geometry;
+/// full fragment/line/block graphs die with the page.
 enum PdfLayoutAnalyzer {
     struct Result {
         let text: String
         let fingerprints: [PdfDocumentLayoutFingerprint]
         let assessment: PdfLayoutComplexityAssessment
         let readingOrder: PdfReadingOrderResult
+        let semanticLines: [PdfSemanticLineCandidate]
     }
 
     private static let minimumReadingOrderConfidence = 0.62
@@ -160,10 +161,30 @@ enum PdfLayoutAnalyzer {
             return nil
         }
 
+        var semanticLanes: [Int: String] = [:]
+        for region in layout.regions {
+            for column in region.columns {
+                for blockID in column.blockIDs {
+                    semanticLanes[blockID] = "region:\(region.id):column:\(column.id)"
+                }
+            }
+            if region.kind == .singleColumn {
+                for blockID in region.primaryBlockIDs where semanticLanes[blockID] == nil {
+                    semanticLanes[blockID] = "region:\(region.id)"
+                }
+            }
+        }
+        let columnTransitions = semanticColumnTransitions(layout: layout, readingOrder: readingOrder, lanes: semanticLanes)
+        var semanticLines: [PdfSemanticLineCandidate] = []
         let analyzedText = materialize(
             blocks: blocks,
             orderedBlockIDs: readingOrder.orderedBlockIDs,
-            analysis: special
+            analysis: special,
+            semanticLines: { semanticLines = $0 },
+            semanticLane: { blockID in
+                semanticLanes[blockID] ?? "isolated:\(blockID)"
+            },
+            semanticTransition: { columnTransitions[$0] }
         )
         guard passesSanityChecks(
             output: analyzedText,
@@ -183,7 +204,8 @@ enum PdfLayoutAnalyzer {
             text: analyzedText,
             fingerprints: fingerprints,
             assessment: assessment,
-            readingOrder: readingOrder
+            readingOrder: readingOrder,
+            semanticLines: semanticLines
         )
         finishDiagnostics(.accepted, reason: columnLayout == nil
             ? "Layout reconstruction passed all structural, confidence, and information-safety gates."
@@ -332,7 +354,10 @@ enum PdfLayoutAnalyzer {
     static func materialize(
         blocks: [PdfLayoutBlock],
         orderedBlockIDs: [Int],
-        analysis: PdfSpecialStructureAnalysis
+        analysis: PdfSpecialStructureAnalysis,
+        semanticLines: (([PdfSemanticLineCandidate]) -> Void)? = nil,
+        semanticLane: (Int) -> String = { _ in "source" },
+        semanticTransition: (Int) -> PdfSemanticColumnTransition? = { _ in nil }
     ) -> String {
         let blockByID = Dictionary(uniqueKeysWithValues: blocks.map { ($0.id, $0) })
         let rankedTables = analysis.tables
@@ -359,6 +384,13 @@ enum PdfLayoutAnalyzer {
         let rolesByID = Dictionary(analysis.assignments.map { ($0.blockID, $0.role) },
             uniquingKeysWith: { first, _ in first })
         var parts: [String] = []
+        var semanticCandidates: [PdfSemanticLineCandidate] = []
+        func recordPreserved(_ text: String, role: PdfLayoutRole, lane: String, blockID: Int) {
+            guard semanticLines != nil else { return }
+            semanticCandidates += PdfSemanticPageEvidence.textLines(text).map {
+                PdfSemanticLineCandidate(text: $0.text, role: role, lane: lane, blockID: blockID)
+            }
+        }
         parts.reserveCapacity(orderedBlockIDs.count)
 
         for blockID in orderedBlockIDs {
@@ -372,16 +404,24 @@ enum PdfLayoutAnalyzer {
                 for fragment in fragments {
                     if let tableIndex = tableIndexByFragmentID[fragment.id] {
                         if !residual.isEmpty {
+                            recordPreserved(residual.joined(separator: "\n"), role: .unknown,
+                                lane: "residual:\(blockID)", blockID: blockID)
                             parts.append(residual.joined(separator: "\n")); residual.removeAll()
                         }
                         if emittedTables.insert(tableIndex).inserted {
                             parts.append(analysis.tables[tableIndex].linearizedText)
+                            recordPreserved(analysis.tables[tableIndex].linearizedText, role: .tableCell,
+                                lane: "table:\(tableIndex)", blockID: blockID)
                         }
                     } else {
                         residual.append(fragment.text.trimmingCharacters(in: .whitespacesAndNewlines))
                     }
                 }
-                if !residual.isEmpty { parts.append(residual.joined(separator: "\n")) }
+                if !residual.isEmpty {
+                    parts.append(residual.joined(separator: "\n"))
+                    recordPreserved(residual.joined(separator: "\n"), role: .unknown,
+                        lane: "residual:\(blockID)", blockID: blockID)
+                }
                 continue
             }
 
@@ -398,11 +438,47 @@ enum PdfLayoutAnalyzer {
             }
             if !text.isEmpty {
                 parts.append(text)
+                if semanticLines != nil {
+                    semanticCandidates += block.lines.enumerated().map { index, line in
+                        PdfSemanticLineCandidate(text: line.text, rect: line.rect,
+                            fontSize: line.semanticFontSize, role: rolesByID[blockID] ?? .unknown,
+                            lane: semanticLane(blockID), blockID: blockID,
+                            transitionBefore: index == 0 ? semanticTransition(blockID) : nil)
+                    }
+                }
             }
         }
 
+        semanticLines?(semanticCandidates)
         return parts.joined(separator: "\n\n")
             .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Column proximity is insufficient. Require an intact, confident column
+    /// sequence and direct adjacency in the accepted final block order.
+    static func semanticColumnTransitions(layout: PdfPageRegionLayout, readingOrder: PdfReadingOrderResult,
+                                          lanes: [Int: String]) -> [Int: PdfSemanticColumnTransition] {
+        guard !readingOrder.usedFallback, readingOrder.confidence >= 0.80,
+              readingOrder.geometryConflictCount == 0,
+              !readingOrder.removedEdges.contains(where: { $0.reason == .columnSequence }) else { return [:] }
+        let ranks = Dictionary(uniqueKeysWithValues: readingOrder.orderedBlockIDs.enumerated().map { ($0.element, $0.offset) })
+        var result: [Int: PdfSemanticColumnTransition] = [:]
+        for region in layout.regions where region.kind == .columnar && region.confidence >= 0.80 {
+            let columns = region.columns.sorted {
+                readingOrder.writingDirection == .rightToLeft ? $0.rect.minX > $1.rect.minX : $0.rect.minX < $1.rect.minX
+            }
+            for (left, right) in zip(columns, columns.dropFirst()) {
+                let leftIDs = Set(left.blockIDs), rightIDs = Set(right.blockIDs)
+                guard left.confidence >= 0.80, right.confidence >= 0.80,
+                      let from = readingOrder.orderedBlockIDs.last(where: { leftIDs.contains($0) }),
+                      let to = readingOrder.orderedBlockIDs.first(where: { rightIDs.contains($0) }),
+                      let a = ranks[from], let b = ranks[to], a + 1 == b,
+                      let lane = lanes[from] else { continue }
+                result[to] = .init(previousBlockID: from, fromLane: lane,
+                    confidence: min(min(readingOrder.confidence, region.confidence), min(left.confidence, right.confidence)))
+            }
+        }
+        return result
     }
 
     private static func passesSanityChecks(

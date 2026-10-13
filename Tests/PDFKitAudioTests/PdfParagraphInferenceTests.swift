@@ -25,6 +25,11 @@ final class PdfParagraphInferenceTests: XCTestCase {
          lines[7..<10].joined(separator: "\n")].joined(separator: "\n\n")
     }
 
+    private var semanticExpected: String {
+        [lines[0..<3].joined(separator: " "), lines[3..<7].joined(separator: " "),
+         lines[7..<10].joined(separator: " ")].joined(separator: "\n\n")
+    }
+
     private func rects(step: CGFloat = 0.025) -> [CGRect] {
         lines.indices.map { index in
             let inset: CGFloat = [3, 7].contains(index) ? 0.022 : 0
@@ -233,7 +238,10 @@ final class PdfParagraphInferenceTests: XCTestCase {
             let book = try parser.parse(data: data)
             let expectedText = PdfTextCleaner.cleanPage(raw, configuration: .minimal)
             XCTAssertEqual(book.pages.first?.text, expectedText, name)
-            XCTAssertEqual(book.chapters.first?.plainText, expectedText, name)
+            // Source fast-path text remains exact; chapter presentation now uses
+            // semantic roles and whitespace. Ordered content must stay intact.
+            XCTAssertEqual(book.chapters.first?.plainText.split(whereSeparator: \.isWhitespace),
+                expectedText.split(whereSeparator: \.isWhitespace), name)
             XCTAssertEqual(book.allPlainText(), expectedText, name)
         }
     }
@@ -292,7 +300,8 @@ final class PdfParagraphInferenceTests: XCTestCase {
                 layout: .init(mode: mode), cleanup: .minimal, extractCoverImage: false))
             let book = try parser.parse(data: data)
             XCTAssertTrue(book.pages.first?.text.contains(expected) == true)
-            XCTAssertTrue(book.chapters.first?.plainText.contains(expected) == true)
+            XCTAssertEqual(book.chapters.flatMap { $0.plainText.split(whereSeparator: \.isWhitespace) },
+                (["Original section heading"] + lines + ["7"]).joined(separator: " ").split(whereSeparator: \.isWhitespace))
             XCTAssertTrue(book.allPlainText().contains(expected))
             let repeated = try await parser.parseAsync(data: data)
             XCTAssertEqual(repeated.pages, book.pages)
@@ -314,12 +323,14 @@ final class PdfParagraphInferenceTests: XCTestCase {
                 layout: .init(mode: mode), cleanup: .minimal, extractCoverImage: false))
             let book = try parser.parse(data: data)
             XCTAssertEqual(book.pages.first?.text, expected)
-            XCTAssertEqual(book.chapters.first?.plainText, expected)
+            XCTAssertEqual(book.chapters.first?.plainText, semanticExpected)
             XCTAssertEqual(book.allPlainText(), expected)
             let repeated = try await parser.parseAsync(data: data)
             XCTAssertEqual(book.pages, repeated.pages)
             XCTAssertEqual(book.chapters.first?.ttsChunks().count, 3)
-            XCTAssertTrue(book.chapters.first?.htmlPreview.contains("</p><p>") == true)
+            XCTAssertTrue(book.chapters.first?.htmlPreview.contains("<p>" + lines[0..<3].joined(separator: " ") + "</p>") == true)
+            XCTAssertTrue(book.chapters.first?.htmlPreview.contains("<p data-boundary=\"newParagraph\">" + lines[3..<7].joined(separator: " ") + "</p>") == true)
+            XCTAssertTrue(book.chapters.first?.htmlPreview.contains("<p data-boundary=\"newParagraph\">" + lines[7..<10].joined(separator: " ") + "</p>") == true)
         }
         let legacy = try PdfParser(configuration: .init(ocr: .init(mode: .never),
             layout: .init(mode: .never), cleanup: .minimal, extractCoverImage: false)).parse(data: data)
@@ -339,7 +350,7 @@ final class PdfParagraphInferenceTests: XCTestCase {
                 ocrRecognizer: { _, _ in .init(text: source, confidence: 1, observations: observations) })
             let book = try await parser.parseAsync(data: data)
             XCTAssertEqual(book.pages.first?.text, expected)
-            XCTAssertEqual(book.chapters.first?.plainText, expected)
+            XCTAssertEqual(book.chapters.first?.plainText, semanticExpected)
             XCTAssertEqual(book.allPlainText(), expected)
             XCTAssertEqual(book.pages.first?.extractionSource, .ocr)
         }

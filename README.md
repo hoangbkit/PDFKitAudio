@@ -216,6 +216,77 @@ Parsed output models are immutable and Sendable. Generated page, TOC, chapter, a
 
 `PdfChapter.htmlPreview` remains an escaped, immutable convenience representation derived during chapter construction. Canonical selected text and page provenance remain the source of truth.
 
+### Typed semantic output (issue #9, passes 1–6)
+
+Swift apps can access `page.elements`, `chapter.elements`,
+`chapter.semanticContent`, and `book.semanticDocument` directly. The new value
+models are immutable, `Codable` and `Sendable`, and support typed content,
+continuation/new-paragraph/unresolved boundary decisions, and UTF-16 source spans.
+
+**Pass 2 adds same-page semantic paragraph recovery.** Compatible physical lines
+are joined using local spacing, margins and typography within an accepted reading
+lane. Layout block separators and inline emphasis alone do not split prose. Real
+paragraph spacing or repeated first-line indentation can establish a boundary;
+conflicting boundaries remain `unresolved` while supported prose keeps its paragraph
+type and normalized wraps. Short passages can reuse independently measured body
+spacing from compatible same-page lanes or immediately adjacent pages.
+Clear typography can identify a heading at level 1. Unsupported regions and
+missing/mismatched geometry fall back to `preservedContent`.
+
+**Pass 3 adds supported page and column continuity.** Full outgoing prose and a
+compatible incoming margin can form one logical paragraph across adjacent pages.
+Column joins additionally require a validated direct reading-order transition.
+Real chapters, learned paragraph indents, missing pages and unsupported content
+remain barriers. Join offsets/reasons and all contributing source spans are kept.
+
+Use chapter/document elements for logical paragraphs: `page.elements` describes
+page-local content. Synthetic sections assign a continued paragraph to its starting
+section, even across pages 25→26. Existing 25-page navigation ranges remain intact;
+semantic source indexes may extend beyond them. `.never` and manually
+created pages retain the conservative whole-page projection. Manually created
+legacy chapters preserve their text without fabricated page-level attribution.
+
+```swift
+let document = book.semanticDocument
+for chapter in document.chapters {
+    for element in chapter.elements {
+        print(element.kind, element.text, element.sourcePageIndexes)
+    }
+}
+
+let saved = try JSONEncoder().encode(document)
+let restored = try JSONDecoder().decode(PdfSemanticDocument.self, from: saved)
+```
+
+**Pass 4 adds shared text, Markdown and HTML conversion.** Defaults include all
+retained elements, omit generated chapter titles and return unstyled HTML fragments.
+Filters never change the model or merge separate paragraphs.
+
+```swift
+let body = book.toPlainText(options: .init(elementFilter: .only([.paragraph])))
+let markdown = chapter.toMarkdown(options: .init(
+    elementFilter: .excluding([.footnote, .pageHeader, .pageFooter])
+))
+let html = chapter.toHTML(options: .init(
+    includeChapterTitles: true,
+    html: .init(format: .document, includesDefaultStyles: true)
+))
+```
+
+These methods also exist on `PdfSemanticChapter` and `PdfSemanticDocument`.
+Parser-produced `chapter.plainText` now uses semantic text with all elements and
+no generated title; `htmlPreview` uses complete styled HTML with duplicate titles
+suppressed. Manual chapter initializers retain their supplied strings. Canonical
+page text, `allPlainText(separator:)`, chapter IDs/navigation and legacy TTS algorithms
+retain their contracts. Existing chapter-based consumers receive the corrected text.
+Pass 5 adds the rich shared demo. Pass 6 adds review fixes and evaluation/resource
+harnesses; Apple runtime/UI validation and measurements remain pending. See
+[the final review](docs/SEMANTIC_REVIEW.md) for precise status and limitations.
+Compare `page.elements` separately when assessing
+semantic differences: page equality/hash retain the canonical text/provenance
+contract. See [the semantic API contract](docs/SEMANTIC_OUTPUT.md) for mapping,
+limitations, persistence and pass boundaries.
+
 ## Chapters and navigation
 
 PDF outline entries are retained as navigation metadata independently from audiobook chapter boundaries. Nested and repeated outline destinations are normalized into monotonic, non-overlapping spoken chapter ranges, and meaningful content before the first chapter is preserved as front matter.
@@ -301,7 +372,15 @@ Or build and launch it:
 make example-run
 ```
 
-The demo bundles `Demo/sample.pdf` for quick parser checks on both platforms and also supports user-selected PDFs.
+The demo bundles `Demo/sample.pdf` and supports user-selected PDFs, rich semantic
+rendering, ordered element/source inspection, and exact configurable
+text/Markdown/HTML previews with copy/export. Source PDF, selected page text and
+raw native text are separate views. Samples also include small original PDFs for
+wraps, paragraphs, inline emphasis, page/column transitions, uncertain structures
+and an optional 27-page synthetic-section boundary. A clearly labeled manual
+typed-content gallery demonstrates every exposed element kind without claiming
+parser detection. See [Demo/README.md](Demo/README.md) for the inspection workflow
+and platform validation steps.
 
 The macOS demo uses bundle identifier `com.hoangbkit.pdfkit.demo`; the iOS demo uses `com.hoangbkit.pdfkit.demo.ios`. Both import the package through a local Swift package dependency (`..`), so the demo always exercises the checkout being edited.
 

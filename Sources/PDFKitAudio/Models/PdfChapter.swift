@@ -1,15 +1,28 @@
 import Foundation
 
-/// Immutable audiobook chapter derived from canonical PDF pages.
+/// Immutable chapter with logical content and canonical navigation identity.
 public struct PdfChapter: Identifiable, Hashable, Sendable {
     public let id: String
     public let title: String
     public let pageRange: ClosedRange<Int>
     public let order: Int
+    /// Parser output uses semantic conversion with all elements and no generated
+    /// metadata title. Manual initializers retain the supplied string.
     public let plainText: String
+    /// Parser output uses a complete styled HTML document with chapter titles
+    /// enabled and duplicate titles suppressed. Manual strings remain unchanged.
     public let htmlPreview: String
     public let confidence: Double
     public let isOCRSourced: Bool
+
+    /// Ordered document content, independent of TTS segmentation. Supported
+    /// paragraphs may span pages. Synthetic sections own them by starting page;
+    /// use `semanticContent.sourcePageIndexes` for exact semantic attribution.
+    public let elements: [PdfSemanticElement]
+
+    public var semanticContent: PdfSemanticChapter {
+        PdfSemanticChapter(id: id, title: title, order: order, elements: elements)
+    }
 
     /// Derived from immutable `plainText`, so the value can never become stale.
     public var wordCount: Int {
@@ -32,6 +45,24 @@ public struct PdfChapter: Identifiable, Hashable, Sendable {
         confidence: Double = 1.0,
         isOCRSourced: Bool = false
     ) {
+        self.init(id: id, title: title, pageRange: pageRange, order: order,
+            plainText: plainText, htmlPreview: htmlPreview, confidence: confidence,
+            isOCRSourced: isOCRSourced, elements: nil)
+    }
+
+    /// Additive initializer for explicit typed content. Supplying `nil` uses the
+    /// legacy preserved-text fallback; an explicit empty array stays empty.
+    public init(
+        id: String? = nil,
+        title: String,
+        pageRange: ClosedRange<Int>,
+        order: Int,
+        plainText: String,
+        htmlPreview: String,
+        confidence: Double = 1.0,
+        isOCRSourced: Bool = false,
+        elements: [PdfSemanticElement]?
+    ) {
         self.title = title
         self.pageRange = pageRange
         self.order = order
@@ -49,6 +80,10 @@ public struct PdfChapter: Identifiable, Hashable, Sendable {
                 plainText
             ]
         )
+        // The legacy initializer remains valid. It preserves supplied text as
+        // unclassified content without inventing character/page provenance.
+        // Explicit elements are additive; legacy text/identity stay unchanged.
+        self.elements = elements ?? PdfSemanticContentBuilder.elements(fromLegacyText: plainText)
     }
 
     /// Chapter identity intentionally defines equality, preserving the package's

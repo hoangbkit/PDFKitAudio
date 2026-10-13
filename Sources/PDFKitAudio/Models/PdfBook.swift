@@ -26,6 +26,13 @@ public final class PdfBook: Sendable {
     public let coverImageData: Data?
     public let fileURL: URL?
 
+    /// Typed Swift content for rendering and optional Codable persistence.
+    /// Chapter order and identity match the parsed result. Supported paragraph
+    /// continuity and exact source spans remain independent of presentation.
+    public var semanticDocument: PdfSemanticDocument {
+        PdfSemanticDocument(title: metadata.title, chapters: chapters.map(\.semanticContent))
+    }
+
     public init(
         metadata: PdfMetadata,
         pages: [PdfPageContent] = [],
