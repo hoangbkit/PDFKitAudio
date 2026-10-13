@@ -295,21 +295,22 @@ final class PdfSemanticContinuityTests: XCTestCase {
     }
 
     func testPublicOCRCleanupJoinsFinalBodyEdgesAndRetainsNativeRetentionPolicy() async throws {
-        let source = [outgoing, incoming]
-        // Three sequential pages are needed to establish removable pagination.
-        // The third contains only pagination and becomes an empty-page barrier.
-        let parserWithThird = PdfParser(ocrConfiguration: .init(mode: .always), extractCoverImage: false, retainNativeText: false,
+        let source = [outgoing, incoming, incoming]
+        // Three narrow, separated folios establish the sequence. The fourth
+        // contains only the known folio and becomes an empty-page barrier.
+        let parserWithSequence = PdfParser(ocrConfiguration: .init(mode: .always), extractCoverImage: false, retainNativeText: false,
             ocrRecognizer: { page, _ in
                 let index = page.document?.index(for: page) ?? 0
-                if index < 2 { return parserOCR(source[index], index: index) }
-                return .init(text: "3", confidence: 1, observations: [.init(text: "3", rect: CGRect(x: 0.08, y: 0.96, width: 0.75, height: 0.02), confidence: 1, sourceOrder: 0)])
+                if index < 3 { return parserOCR(source[index], index: index) }
+                return .init(text: "4", confidence: 1, observations: [.init(text: "4", rect: CGRect(x: 0.48, y: 0.96, width: 0.08, height: 0.02), confidence: 1, sourceOrder: 0)])
             })
-        let book = try await parserWithThird.parseAsync(data: TestPDFBuilder.digitalPDF(pages: ["", "", ""]))
+        let book = try await parserWithSequence.parseAsync(data: TestPDFBuilder.digitalPDF(pages: ["", "", "", ""]))
         XCTAssertTrue(book.pages.allSatisfy { $0.nativeText.isEmpty })
-        XCTAssertTrue(book.pages[2].isEmpty)
+        XCTAssertTrue(book.pages[3].isEmpty)
         let elements = book.semanticDocument.chapters.flatMap(\.elements)
-        XCTAssertEqual(elements.map(\.kind), [.paragraph])
+        XCTAssertEqual(elements.map(\.kind), [.paragraph, .paragraph])
         XCTAssertEqual(elements[0].sourcePageIndexes, [0, 1])
+        XCTAssertEqual(elements[1].sourcePageIndexes, [2])
         try assertAttribution(elements, pages: book.pages)
     }
 
@@ -483,9 +484,9 @@ final class PdfSemanticContinuityTests: XCTestCase {
 private func parserOCR(_ body: [String], index: Int) -> PdfOCREngine.OCRResult {
     let texts = body + ["\(index + 1)"]
     let observations = texts.enumerated().map { offset, text in
-        PdfOCREngine.OCRObservation(text: text, rect: CGRect(x: index == 0 ? 0.08 : 0.20,
+        PdfOCREngine.OCRObservation(text: text, rect: CGRect(x: offset == 3 ? 0.48 : index == 0 ? 0.08 : 0.20,
             y: offset == 3 ? 0.96 : (index == 0 ? 0.74 : 0.12) + CGFloat(offset) * 0.025,
-            width: 0.75, height: 0.02), confidence: 1, sourceOrder: offset)
+            width: offset == 3 ? 0.08 : 0.75, height: 0.02), confidence: 1, sourceOrder: offset)
     }
     return .init(text: texts.joined(separator: "\n"), confidence: 1, observations: observations)
 }

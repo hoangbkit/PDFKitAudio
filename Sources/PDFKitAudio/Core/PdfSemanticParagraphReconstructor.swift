@@ -25,20 +25,27 @@ enum PdfSemanticParagraphReconstructor {
     }
 
     static func context(pages: [PdfPageContent], evidence: [Int: PdfSemanticPageEvidence],
+                        runningMatter: PdfDocumentRunningMatter.Decisions? = nil,
                         checkpoint: () throws -> Void = {}) rethrows -> Context {
         var result: [Int: [String: Profile]] = [:]
-        var pagination: [PdfSemanticPagination.Candidate] = []
+        let decisions = try runningMatter ?? PdfDocumentRunningMatter.detect(pages, evidence: evidence, checkpoint: checkpoint)
+        var confirmed: [Int: [Int: PdfSemanticPagination.Side]] = [:]
         for page in pages {
             try checkpoint()
             guard let source = evidence[page.pageIndex],
                   let texts = text(for: source.lines, in: page.text) else { continue }
             let candidates = PdfSemanticPagination.candidates(pageIndex: page.pageIndex, lines: source.lines, texts: texts)
-            pagination.append(contentsOf: candidates.values)
-            if source.canSupplyBodyContext(excluding: Set(candidates.keys)) {
-                result[page.pageIndex] = localProfiles(lines: source.lines, texts: texts, excluding: Set(candidates.keys))
+            for (index, line) in source.lines.enumerated() {
+                if let decision = decisions[page.pageIndex]?[line.physicalIndex] {
+                    confirmed[page.pageIndex, default: [:]][index] = decision.side
+                }
+            }
+            let excluded = Set(candidates.keys).union(confirmed[page.pageIndex]?.keys.map { $0 } ?? [])
+            if source.canSupplyBodyContext(excluding: excluded) {
+                result[page.pageIndex] = localProfiles(lines: source.lines, texts: texts, excluding: excluded)
             }
         }
-        return Context(pages: result, pagination: PdfSemanticPagination.confirmed(pagination))
+        return Context(pages: result, pagination: confirmed)
     }
 
     private static func localProfiles(lines: [PdfSemanticPageEvidence.Line], texts: [String],
@@ -73,10 +80,10 @@ enum PdfSemanticParagraphReconstructor {
         guard let texts = text(for: lines, in: page.text) else { return fallback() }
         let pagination = PdfSemanticPagination.candidates(pageIndex: page.pageIndex, lines: lines, texts: texts,
             onRejection: { diagnostics.append($0) })
-        let allPaginationIndexes = Set(pagination.keys)
-        var paginationIndexes = allPaginationIndexes
-        let confirmedPagination = context?.pagination[page.pageIndex]
+        let confirmedPagination = context.map { $0.pagination[page.pageIndex] ?? [:] }
             ?? PdfSemanticPagination.confirmed(Array(pagination.values))[page.pageIndex] ?? [:]
+        let allPaginationIndexes = Set(pagination.keys).union(confirmedPagination.keys)
+        var paginationIndexes = allPaginationIndexes
         let laneIndexes = Dictionary(grouping: lines.indices, by: { lines[$0].lane })
         let local = context?.pages[page.pageIndex]
             ?? localProfiles(lines: lines, texts: texts, excluding: paginationIndexes)
@@ -107,7 +114,7 @@ enum PdfSemanticParagraphReconstructor {
                 ? .paginationSequenceUnconfirmed : .paginationInsufficientSeparation, sourceRange: lines[index].range))
         }
         let pageProfile = profile(lines: lines, texts: texts, indexes: Array(lines.indices),
-            excluding: repeatedMarkers.union(pagination.keys))
+            excluding: repeatedMarkers.union(allPaginationIndexes))
         let headings = Set(lines.indices.filter { index in
             guard !paginationIndexes.contains(index), let rect = lines[index].rect else { return false }
             let profile = pageProfile

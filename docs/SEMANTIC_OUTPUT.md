@@ -170,24 +170,22 @@ Confirmed top numbers become `pageHeader`, bottom numbers
 become `pageFooter`; source text and UTF-16 attribution remain intact. Ambiguous
 edge-number candidates stay separate as `preservedContent` with unresolved boundaries.
 
-Candidates require positioned, narrow text in the outer 12% of the page and ordinary
-or smaller typography. Recognized forms include decimal numbers, dash-decorated
-numbers, canonical Roman numerals, `17 / 240`, `17 of 240`, `Page 17` and `p. 17`.
-Confirmation requires separation from other content and at least two independent
-body-text lines. An explicit Page/p. label can establish a single-page folio; bare
-numbers need at least three distinct pages with a consistent printed-number offset,
-format/total and compatible placement/size. Matching mirrored margins are supported.
-Placement clusters are confirmed separately, so one unusual placement does not
-invalidate the rest. Roman and decimal sequences do not corroborate one another.
+Issue #12 pass 3 now shares document decisions with cleanup. Positioned folios
+support decimal/Roman numbers, labels, dash decoration, totals, and explicitly
+separated running-text-plus-number forms. Three independent, separated sequence
+members establish a placement; sparse pages can reuse it, and an independently
+identified chapter opening can support a moved folio. Insets in the outer quarter
+need sequence evidence. Standalone labels still require the conventional outer
+12% and body separation; cleanup still needs a sequence before numeric removal.
 
-Headings, table cells, list items, captions and sidebars remain excluded. Page-local
-`footnote` and `pullQuote` role guesses can be overridden only by a separated,
-compatible sequence on at least three pages; an explicit label alone cannot
-override these roles. Referenced note text does not match the pagination pattern.
-Missing geometry cannot establish
-pagination. These conservative rules do not claim universal folio detection.
-Existing cleanup can still remove proven pagination before semantic reconstruction;
-use `.minimal` cleanup when retained source text and filterable pagination are wanted.
+Strong structural roles remain protected. Exact dash-decorated grammar can resolve
+the known list-marker guess; other weak role overrides require low confidence
+and absent structural signals. Roman/decimal formats, totals and numbering offsets
+do not corroborate each other. Repeated titles keep a meaningful first occurrence
+or independently identified chapter anchor. Missing geometry, crowded candidates,
+and genuine lists/tables remain readable. See [the listening pipeline](LISTENING_OUTPUT.md)
+for bounded corroboration and the documented cleanup compatibility change.
+Use `.minimal` cleanup for retained source text and filterable pagination.
 
 On the native/OCR source-order fallback path, body-context reliability is checked
 again after excluding pagination candidates or after cleanup removes them. The

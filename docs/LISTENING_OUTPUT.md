@@ -1,11 +1,12 @@
-# Listening output: contracts and evidence (passes 1–2)
+# Listening output: contracts and evidence (passes 1–3)
 
 Tracking: [issue #12](https://github.com/hoangbkit/PDFKitAudio/issues/12).
 Baseline: `6f386ba` (master). Pass 1 adds value models, executable desired
 outcomes, and compatibility tests. Pass 2 adds conservative partial evidence
-recovery and public fallback diagnostics. **There is no listening preset or
-parser-to-reading factory yet.** Unified detection, document reconciliation,
-body-flow assembly, and policy evaluation belong to passes 3–6. Demo adoption
+recovery and public fallback diagnostics. Pass 3 shares document decisions
+between cleanup and retained semantics. **There is no listening preset or
+parser-to-reading factory yet.** Document reconciliation, body-flow assembly,
+and policy evaluation belong to passes 4–6. Demo adoption
 belongs to pass 7.
 
 ## Product contract
@@ -120,7 +121,7 @@ cannot supply cross-page continuity or body-profile donor context, and partial
 recovery discards column-transition claims. Cleanup rebases surviving evidence
 and diagnostics to cleaned offsets; unexpected cleanup changes use the same
 conservative recovery. Merged physical lines have no invented single-line box.
-This pass does not relax pagination thresholds or override competing roles.
+Pass 2 did not change pagination thresholds or override competing roles; pass 3 below extends the detector.
 
 `PdfPageContent.semanticDiagnostics` contains compact `PdfSemanticDiagnostic`
 values: a stable reason code and optional `sourceRange`. Ranges address UTF-16
@@ -134,6 +135,55 @@ retain legacy-cleanup removals, or make read/skip decisions. Diagnostics survive
 Recovery indexes text once and scans unique matches in source order; it does not
 search all possible subsequences or choose an arbitrary repeated occurrence.
 Performance and peak-memory measurements on real books remain part of pass 8.
+
+## Pass 3: shared document decisions
+
+`PdfPaginationPattern` parses decimal/Roman folios, labels, dash decoration,
+totals, and running-text-plus-number forms with an explicit separator (for
+example `Some Book • 17`). `PdfDocumentRunningMatter` resolves document evidence
+once before cleanup. Cleanup applies its configured removal choices to those
+decisions; semantic reconstruction consumes the same retained decisions after
+physical line indexes are rebased. A repeated title's first meaningful occurrence
+stays readable; a confidently identified chapter occurrence takes priority.
+
+The numbering detector groups by side, format/total, and printed-number offset.
+Three original, independently separated members must establish a compatible
+placement and typography. Mirrored margins are supported. Sequence-backed
+candidates may lie in the outer quarter; a standalone labeled folio still needs
+the conventional outer 12% and independent body separation. Sparse pages can
+reuse an established placement, including a page containing only a known folio.
+A moved folio requires an independently identified chapter heading and compatible
+typography. Unknown placements do not become donors for more exceptions.
+
+Canonical Roman and decimal sections, resets, and unnumbered insertions keep
+separate offsets; a changed offset must earn its own three-member support.
+Gaps over eight physical pages split corroboration runs. Each run has at most
+32 placement hypotheses. Repetition clustering uses sorted sliding windows,
+not a scan of every pair of pages.
+
+The known dash-marker list guess can be reconsidered only for the exact
+folio grammar and original classifier signal. Weak heading/caption/sidebar
+roles need low confidence and no structural signals. Strong headings, table
+cells, genuine list markers and referenced notes remain protected. Crowded,
+overlapping or unmappable candidates remain uncertain. Repeated narrative
+sentences are retained. Mixed title/folio lines retain one meaningful occurrence;
+splitting their text into separate elements belongs to pass 4.
+
+### Cleanup compatibility
+
+Configuration defaults are unchanged. `.minimal` retains canonical text and
+`.never` layout retains the legacy text-only cleanup adapter. The latter and
+direct text/fingerprint-only cleanup callers use the shared grammar but retain
+their existing recurrence requirements because line evidence is unavailable.
+
+**Intentional behavior change:** when line evidence is available, rejected
+candidates cannot fall back to deletion based only on first/last text position.
+Inline numbers, oversized numeric boxes, and missing geometry remain readable.
+The native cleanup fixture now uses physically separated margins; the OCR
+continuity fixture uses three narrow supported folios plus an empty-page member.
+Separate protection tests cover the formerly removable inline content.
+A single explicit label may be typed as pagination, but cleanup still requires
+a corroborated sequence before deleting numeric pagination.
 
 ## Baseline and desired outcomes
 
@@ -150,21 +200,24 @@ it is not the not-yet-implemented listening policy.
 | Case | Desired outcome | Baseline source finding / owner |
 | --- | --- | --- |
 | Retained page footer/header between body fragments | One exact combined paragraph; pagination omitted | Literal endpoint check prevents join; pass 5 |
-| Native dash-decorated folios | Three folios classified/omitted; prose retained | Competing list role can veto candidates; pass 3 |
-| Three established sequence members plus sparse fourth page | Fourth folio classified using document evidence | Mandatory two-prose-line rule rejects fourth; pass 3 |
-| Repeated separated folios at y=0.85 | Resolve using document evidence | Fixed edge band rejects candidates; pass 3 |
+| Native dash-decorated folios | Three folios classified/omitted; prose retained | Pass 3 uses exact dash grammar plus sequence evidence; Apple execution pending |
+| Three established sequence members plus sparse fourth page | Fourth folio classified using document evidence | Pass 3 reuses established placement; Apple execution pending |
+| Repeated separated folios at y=0.85 | Resolve using document evidence | Pass 3 confirms recurring inset placement; Apple execution pending |
 | One mismatched body line, independently matchable labeled footer | Preserve uncertain body; retain footer evidence | Pass 2 recovers the unique footer; ordinary assertion, Apple execution pending |
 | Numeric body content | Exact paragraph, no omitted number | Passing protection contract |
 | Genuine chapter heading | Heading readable; two separate body paragraphs | Passing protection contract |
 
-The first four desired outcomes use **strict, narrowly scoped
-`XCTExpectFailure`** assertions. Extraction, evidence prerequisites and source
+Only the retained-pagination continuation case still uses a **strict, narrowly
+scoped `XCTExpectFailure`** assertion (pass 5). Extraction, evidence prerequisites and source
 conservation assertions remain outside the wrapper. Unexpected success is a
 failure so a later pass must retire the wrapper when it fixes that case.
 These are tracked known failures, not skipped tests or weakened expected text.
 Pass 2 removes the alignment-case wrapper and adds 15 focused regressions for
 recovery, repeated/crossing matches, candidate gaps, cleanup rebasing, role
 metadata, geometry diagnostics, and the public parser path with mocked OCR.
+Pass 3 removes three further wrappers and adds 22 tests for shared decisions,
+cleanup parity, section/reset handling, role protection, repeated headers,
+native parsing and mocked OCR.
 An Apple run may expose a platform-specific fixture issue; correct the fixture
 or implementation diagnosis rather than broadening an expected-failure scope.
 
@@ -198,7 +251,8 @@ Unicode/source mapping, and `.never` behavior tests remain compatibility gates.
 ## Validation status
 
 Pass 2 passed Swift grammar parsing for all 12 changed/new Swift files and
-`git diff --check`. Grammar parsing is not Swift compilation or type checking.
+`git diff --check`. Pass 3 passed the same checks across 11 changed/new Swift
+files. Grammar parsing is not Swift compilation or type checking.
 
 Apple execution is pending for this pass. The source-level findings above are
 not measured results or a reproduction of the user's own PDF. The implementation
@@ -208,8 +262,8 @@ failures as confirmed runtime results until an Apple test run supplies them.
 On the supported macOS toolchain:
 
 ```sh
-swift test --filter 'PdfReadingContractTests|PdfListeningBaselineTests|PdfSemanticEvidenceRecoveryTests|PdfLayoutRoleClassifierTests'
-swift test --filter 'PdfSemanticParagraphTests|PdfSemanticContinuityTests|PdfSemanticPaginationTests|PdfSemanticConversionTests|PdfChapterBuilderTests'
+swift test --filter 'PdfReadingContractTests|PdfListeningBaselineTests|PdfSemanticEvidenceRecoveryTests|PdfLayoutRoleClassifierTests|PdfDocumentRunningMatterTests'
+swift test --filter 'PdfSemanticParagraphTests|PdfSemanticContinuityTests|PdfSemanticPaginationTests|PdfSemanticConversionTests|PdfChapterBuilderTests|PdfCleanupParserTests|PdfDocumentTextCleanerTests|PdfGeometryAwareDocumentTextCleanerTests|PdfGeometryAwareDocumentTextCleanerIntegrationTests|PdfLayoutPhase3Tests'
 ```
 
 Keep the repo's manually dispatched workflows manual. Passes 2–6 must remove

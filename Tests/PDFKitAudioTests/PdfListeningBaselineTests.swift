@@ -36,7 +36,7 @@ final class PdfListeningBaselineTests: XCTestCase {
         }
     }
 
-    func testNativeDashDecoratedFoliosSurviveTheRealRoleClassifierIncorrectly() throws {
+    func testNativeDashDecoratedFoliosSurviveTheRealRoleClassifierAsPagination() throws {
         let labels = ["— 17 —", "— 18 —", "— 19 —"]
         let specs = labels.enumerated().map { page, label in
             TestLayoutPage(boxes: outgoing.enumerated().map { index, text in
@@ -58,9 +58,7 @@ final class PdfListeningBaselineTests: XCTestCase {
             gold: .init(paragraphs: (0..<3).map { p in (0..<3).map { "\(p):\($0)" } },
                 skipped: ["0:3", "1:3", "2:3"]))
         assertConservation(score)
-        XCTExpectFailure("#12 pass 3: a leading dash can become a list role before pagination confirmation") {
-            XCTAssertEqual(score.missedRunningMatter, 0)
-        }
+        XCTAssertEqual(score.missedRunningMatter, 0)
     }
 
     func testEstablishedSequenceMustReconsiderSparsePage() throws {
@@ -73,9 +71,7 @@ final class PdfListeningBaselineTests: XCTestCase {
             gold: .init(paragraphs: (0..<4).map { p in (0..<(p == 3 ? 1 : 3)).map { "\(p):\($0)" } },
                 skipped: ["0:3", "1:3", "2:3", "3:1"]))
         assertConservation(score)
-        XCTExpectFailure("#12 pass 3: an established sequence cannot rescue a page without two prose lines") {
-            XCTAssertEqual(pages[3].elements.last?.kind, .pageFooter)
-        }
+        XCTAssertEqual(pages[3].elements.last?.kind, .pageFooter)
     }
 
     func testRepeatedFoliosOutsideFixedTwelvePercentBandNeedReconciliation() throws {
@@ -83,9 +79,7 @@ final class PdfListeningBaselineTests: XCTestCase {
         let score = report("inset-footer", elements: pages.flatMap(\.elements), pages: pages,
             gold: .init(paragraphs: (0..<3).map { p in (0..<3).map { "\(p):\($0)" } }, skipped: ["0:3", "1:3", "2:3"]))
         assertConservation(score)
-        XCTExpectFailure("#12 pass 3: fixed edge eligibility rejects otherwise separated, repeated folios") {
-            XCTAssertEqual(score.missedRunningMatter, 0)
-        }
+        XCTAssertEqual(score.missedRunningMatter, 0)
     }
 
     func testMeaningfulNumbersAreNotAutomaticallySkipped() throws {

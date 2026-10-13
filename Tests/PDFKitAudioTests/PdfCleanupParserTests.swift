@@ -1,23 +1,48 @@
+import Foundation
 import XCTest
 @testable import PDFKitAudio
 
 final class PdfCleanupParserTests: XCTestCase {
     func testDefaultParserAppliesDocumentCleanupWithoutMutatingNativeText() throws {
-        let pages = (0..<5).map { index in
-            "The Great Book\nBODY_\(index) unique source content.\n\(index + 1)"
+        let specs = (0..<5).map { index in
+            TestLayoutPage(boxes: [TestLayoutTextBox("header", text: "The Great Book", x: 0.12, y: 0.03, width: 0.5, height: 0.022, fontSize: 12)]
+                + (0..<3).map { row in TestLayoutTextBox("body-\(row)", text: "BODY_\(index)_\(row) contains unique source content for this page.",
+                    x: 0.12, y: 0.30 + CGFloat(row) * 0.025, width: 0.75, height: 0.022, fontSize: 12) }
+                + [TestLayoutTextBox("number", text: String(index + 1), x: 0.48, y: 0.94, width: 0.08, height: 0.022, fontSize: 12)])
         }
-        let data = try TestPDFBuilder.digitalPDF(pages: pages)
+        let data = try TestPDFBuilder.layoutPDF(.init(name: "cleanup-margins", category: "simple", support: .supported,
+            pages: specs, expectedMarkerOrder: [], notes: "Physically separated running matter"))
 
         let book = try PdfParser(ocrMode: .never).parse(data: data)
         let spokenText = book.allPlainText()
 
         XCTAssertEqual(occurrences(of: "The Great Book", in: spokenText), 1)
         for index in 0..<5 {
-            XCTAssertEqual(occurrences(of: "BODY_\(index)", in: spokenText), 1)
+            XCTAssertEqual(occurrences(of: "BODY_\(index)", in: spokenText), 3)
             XCTAssertTrue(book.pages[index].nativeText.contains("The Great Book"))
             XCTAssertFalse(
                 book.pages[index].text.components(separatedBy: .newlines).contains(String(index + 1))
             )
+        }
+    }
+
+    func testDefaultParserDoesNotDeleteInlineNumbersByTextPositionAlone() throws {
+        let texts = (0..<5).map { "The Great Book\nBODY_\($0) unique source content.\n\($0 + 1)" }
+        let book = try PdfParser(ocrMode: .never).parse(data: TestPDFBuilder.digitalPDF(pages: texts))
+        XCTAssertEqual(occurrences(of: "The Great Book", in: book.allPlainText()), 5)
+        for index in texts.indices {
+            XCTAssertTrue(book.pages[index].text.components(separatedBy: .newlines).contains(String(index + 1)))
+        }
+    }
+
+    func testDisabledLayoutRetainsLegacyTextOnlyCleanup() throws {
+        let texts = (0..<5).map { "The Great Book\nBODY_\($0) unique source content.\n\($0 + 1)" }
+        let parser = PdfParser(configuration: .init(ocr: .init(mode: .never), layout: .init(mode: .never),
+            cleanup: .audiobookDefault, extractCoverImage: false))
+        let book = try parser.parse(data: TestPDFBuilder.digitalPDF(pages: texts))
+        XCTAssertEqual(occurrences(of: "The Great Book", in: book.allPlainText()), 1)
+        for index in texts.indices {
+            XCTAssertFalse(book.pages[index].text.components(separatedBy: .newlines).contains(String(index + 1)))
         }
     }
 

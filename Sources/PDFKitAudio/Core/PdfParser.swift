@@ -244,18 +244,23 @@ public final class PdfParser: Sendable {
 
         try control.checkpoint()
         control.report(stage: .cleaning, completedPages: pageCount, totalPages: pageCount)
+        var runningMatter = try PdfDocumentRunningMatter.detect(pages, evidence: semanticEvidence,
+            layoutFingerprints: layoutFingerprints, checkpoint: { try control.checkpoint() })
         pages = PdfDocumentTextCleaner.clean(
             pages,
             configuration: cleanupConfiguration,
             layoutFingerprints: layoutFingerprints,
+            decisions: runningMatter,
             onPageTextChange: { page, removed, cleaned in
+                runningMatter[page.pageIndex] = PdfDocumentRunningMatter.rebase(runningMatter[page.pageIndex] ?? [:],
+                    removing: removed, oldText: page.text, newText: cleaned)
                 semanticEvidence[page.pageIndex] = semanticEvidence[page.pageIndex]?
                     .removingLines(removed, from: page.text, newText: cleaned)
             }
         )
 
         let semanticContext = try PdfSemanticParagraphReconstructor.context(
-            pages: pages, evidence: semanticEvidence, checkpoint: { try control.checkpoint() })
+            pages: pages, evidence: semanticEvidence, runningMatter: runningMatter, checkpoint: { try control.checkpoint() })
         pages = try pages.map { page in
             try control.checkpoint()
             guard let evidence = semanticEvidence.removeValue(forKey: page.pageIndex) else { return page }

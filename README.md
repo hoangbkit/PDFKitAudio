@@ -216,7 +216,7 @@ Parsed output models are immutable and Sendable. Generated page, TOC, chapter, a
 
 `PdfChapter.htmlPreview` remains an escaped, immutable convenience representation derived during chapter construction. Canonical selected text and page provenance remain the source of truth.
 
-### Listening output contracts and evidence (issue #12, passes 1–2)
+### Listening output contracts and evidence (issue #12, passes 1–3)
 
 `PdfReadingResult` and related typed values define logical reading blocks and
 inspectable omission decisions, independently of semantic type and app-owned
@@ -224,8 +224,11 @@ TTS chunking. **The parser does not produce this result yet:** pass 1 establishe
 the contract and regression baseline. Pass 2 preserves uniquely aligned line
 evidence after local mismatches and exposes `page.semanticDiagnostics` for
 alignment, geometry, and pagination rejection reasons. Uncertain regions stay
-readable and block speculative joins. Reconciliation and listening policies
-follow in later passes. See [the listening contract and acceptance cases](docs/LISTENING_OUTPUT.md).
+readable and block speculative joins. Pass 3 shares pagination/running-matter
+decisions between cleanup and retained semantics, including sequence-backed
+recovery of sparse, inset, and dash-decorated folios. With line evidence, rejected
+candidates are no longer deleted by a separate text-position fallback.
+Reconciliation and listening policies follow in later passes. See [the listening contract and acceptance cases](docs/LISTENING_OUTPUT.md).
 
 ### Typed semantic output (issue #9, passes 1–6)
 

@@ -150,7 +150,7 @@ final class PdfSemanticEvidenceRecoveryTests: XCTestCase {
 
     func testPaginationRejectionsHaveReasonsWithoutChangingClassification() throws {
         for (candidate, reason) in [(folio(role: .listItem), PdfSemanticDiagnosticCode.paginationRoleConflict),
-            (folio(y: 0.85), .paginationGeometryRejected),
+            (folio(y: 0.65), .paginationGeometryRejected),
             (folio(text: "17"), .paginationSequenceUnconfirmed)] {
             let inputs = body(prose) + [candidate]
             let evidence = try capture(inputs.map(\.text), inputs)
