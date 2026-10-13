@@ -384,12 +384,17 @@ final class PdfSemanticParagraphTests: XCTestCase {
         XCTAssertEqual(try elements[0].sourceSpans[0].sourceText(in: page), soft[0])
     }
 
-    func testMissingGeometryOrCandidateMismatchPreservesWholePage() throws {
+    func testMissingGeometryPreservesWholePageAndMismatchKeepsUniqueEvidence() throws {
         let lines = prose.map { PdfSemanticLineCandidate(text: $0) }
         let result = try reconstruct(lines)
         XCTAssertEqual(result.elements.map(\.kind), [.preservedContent])
         XCTAssertEqual(result.elements.map(\.text), [result.page.text])
-        XCTAssertNil(PdfSemanticPageEvidence.capture(text: result.page.text, candidates: candidates(Array(prose.dropFirst())), cleanup: .minimal))
+        let partial = try XCTUnwrap(PdfSemanticPageEvidence.capture(text: result.page.text,
+            candidates: candidates(Array(prose.dropFirst())), cleanup: .minimal))
+        XCTAssertEqual(partial.lines.map(\.isAligned), [false] + Array(repeating: true, count: prose.count - 1))
+        XCTAssertFalse(partial.allowsPageContinuity)
+        XCTAssertNil(partial.lines[0].rect)
+        XCTAssertNotNil(partial.lines[1].rect)
         XCTAssertEqual(PdfSemanticParagraphReconstructor.elements(page: result.page, evidence: nil), result.page.elements)
     }
 

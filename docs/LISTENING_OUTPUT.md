@@ -1,10 +1,12 @@
-# Listening output: pass-1 contract
+# Listening output: contracts and evidence (passes 1–2)
 
 Tracking: [issue #12](https://github.com/hoangbkit/PDFKitAudio/issues/12).
-Baseline: `6f386ba` (master). This pass adds value models, executable desired
-outcomes, and compatibility tests. **It does not change the parser, repair the
-known failures, apply a listening preset, or expose a parser-to-reading factory.**
-Those operations belong to passes 2–6. Demo adoption belongs to pass 7.
+Baseline: `6f386ba` (master). Pass 1 adds value models, executable desired
+outcomes, and compatibility tests. Pass 2 adds conservative partial evidence
+recovery and public fallback diagnostics. **There is no listening preset or
+parser-to-reading factory yet.** Unified detection, document reconciliation,
+body-flow assembly, and policy evaluation belong to passes 3–6. Demo adoption
+belongs to pass 7.
 
 ## Product contract
 
@@ -96,6 +98,43 @@ the section containing its first source page. Preserve this behavior; do not
 implement it again. A paragraph may refer to pages beyond its owning section's
 navigation envelope. Future reading output follows the same ownership rule.
 
+## Pass 2: evidence recovery and diagnostics
+
+Native and OCR extraction share the compact line-evidence contract. It retains
+normalized geometry, font size, provisional role plus classifier confidence
+and signals, lane/block identity, accepted order/column edges, explicit breaks,
+and discretionary-hyphen cues. Existing body profiles and page-edge facts remain
+available during semantic assembly. No PDFKit selections, page renders, or full
+layout graphs are retained across the document; temporary evidence is discarded
+after semantic reconstruction as before.
+
+Exact sequential alignment remains the first choice, including repeated lines
+and bounded cleanup joins. If it fails, recovery uses only text that is unique
+in both streams and ordered relative to every other unique match. Repeated
+occurrences and both sides of a crossing match remain uncertain. Unmatched
+lines keep their source text without borrowed geometry. A wholly unmapped page
+keeps its original preserved-content fallback.
+
+Candidate gaps and uncertain regions block paragraph joins. Recovered pages
+cannot supply cross-page continuity or body-profile donor context, and partial
+recovery discards column-transition claims. Cleanup rebases surviving evidence
+and diagnostics to cleaned offsets; unexpected cleanup changes use the same
+conservative recovery. Merged physical lines have no invented single-line box.
+This pass does not relax pagination thresholds or override competing roles.
+
+`PdfPageContent.semanticDiagnostics` contains compact `PdfSemanticDiagnostic`
+values: a stable reason code and optional `sourceRange`. Ranges address UTF-16
+offsets in the owning page's **cleaned `text`**; nil means a page-level reason.
+They explain missing/invalid geometry, ambiguous/unmatched/reordered text,
+cleanup mapping failures, unreliable order, pagination role/geometry/separation/
+sequence rejection, and whole-page fallback. They do not contain extracted text,
+retain legacy-cleanup removals, or make read/skip decisions. Diagnostics survive
+`retainNativeText: false` and do not change canonical page equality or hashing.
+
+Recovery indexes text once and scans unique matches in source order; it does not
+search all possible subsequences or choose an arbitrary repeated occurrence.
+Performance and peak-memory measurements on real books remain part of pass 8.
+
 ## Baseline and desired outcomes
 
 `PdfListeningBaselineTests` generates original fixtures in code. No external
@@ -114,15 +153,18 @@ it is not the not-yet-implemented listening policy.
 | Native dash-decorated folios | Three folios classified/omitted; prose retained | Competing list role can veto candidates; pass 3 |
 | Three established sequence members plus sparse fourth page | Fourth folio classified using document evidence | Mandatory two-prose-line rule rejects fourth; pass 3 |
 | Repeated separated folios at y=0.85 | Resolve using document evidence | Fixed edge band rejects candidates; pass 3 |
-| One mismatched body line, independently matchable labeled footer | Preserve uncertain body; retain footer evidence | Capture can discard evidence for entire page; pass 2 |
+| One mismatched body line, independently matchable labeled footer | Preserve uncertain body; retain footer evidence | Pass 2 recovers the unique footer; ordinary assertion, Apple execution pending |
 | Numeric body content | Exact paragraph, no omitted number | Passing protection contract |
 | Genuine chapter heading | Heading readable; two separate body paragraphs | Passing protection contract |
 
-The first five desired outcomes use **strict, narrowly scoped
+The first four desired outcomes use **strict, narrowly scoped
 `XCTExpectFailure`** assertions. Extraction, evidence prerequisites and source
 conservation assertions remain outside the wrapper. Unexpected success is a
 failure so a later pass must retire the wrapper when it fixes that case.
 These are tracked known failures, not skipped tests or weakened expected text.
+Pass 2 removes the alignment-case wrapper and adds 15 focused regressions for
+recovery, repeated/crossing matches, candidate gaps, cleanup rebasing, role
+metadata, geometry diagnostics, and the public parser path with mocked OCR.
 An Apple run may expose a platform-specific fixture issue; correct the fixture
 or implementation diagnosis rather than broadening an expected-failure scope.
 
@@ -155,6 +197,9 @@ Unicode/source mapping, and `.never` behavior tests remain compatibility gates.
 
 ## Validation status
 
+Pass 2 passed Swift grammar parsing for all 12 changed/new Swift files and
+`git diff --check`. Grammar parsing is not Swift compilation or type checking.
+
 Apple execution is pending for this pass. The source-level findings above are
 not measured results or a reproduction of the user's own PDF. The implementation
 environment has neither Swift nor Apple PDFKit/AppKit. Do not report expected
@@ -163,8 +208,8 @@ failures as confirmed runtime results until an Apple test run supplies them.
 On the supported macOS toolchain:
 
 ```sh
-swift test --filter 'PdfReadingContractTests|PdfListeningBaselineTests'
-swift test --filter 'PdfSemanticContinuityTests|PdfSemanticPaginationTests|PdfSemanticConversionTests|PdfChapterBuilderTests'
+swift test --filter 'PdfReadingContractTests|PdfListeningBaselineTests|PdfSemanticEvidenceRecoveryTests|PdfLayoutRoleClassifierTests'
+swift test --filter 'PdfSemanticParagraphTests|PdfSemanticContinuityTests|PdfSemanticPaginationTests|PdfSemanticConversionTests|PdfChapterBuilderTests'
 ```
 
 Keep the repo's manually dispatched workflows manual. Passes 2–6 must remove

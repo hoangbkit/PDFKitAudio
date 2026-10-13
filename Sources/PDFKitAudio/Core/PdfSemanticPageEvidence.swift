@@ -16,11 +16,14 @@ struct PdfSemanticLineCandidate {
     let lane: String
     let blockID: Int?
     let transitionBefore: PdfSemanticColumnTransition?
+    let roleConfidence: Double?
+    let roleSignals: [String]
     var explicitBreakBefore: Bool = false
 
     init(text: String, rect: CGRect? = nil, fontSize: CGFloat? = nil,
          role: PdfLayoutRole = .unknown, lane: String = "source", blockID: Int? = nil,
-         transitionBefore: PdfSemanticColumnTransition? = nil) {
+         transitionBefore: PdfSemanticColumnTransition? = nil,
+         roleConfidence: Double? = nil, roleSignals: [String] = []) {
         self.text = text
         self.rect = rect
         self.fontSize = fontSize
@@ -28,6 +31,8 @@ struct PdfSemanticLineCandidate {
         self.lane = lane
         self.blockID = blockID
         self.transitionBefore = transitionBefore
+        self.roleConfidence = roleConfidence.flatMap { $0.isFinite ? min(1, max(0, $0)) : nil }
+        self.roleSignals = roleSignals
     }
 
     /// Source blank lines are evidence only when the complete line sequence fits.
@@ -60,6 +65,10 @@ struct PdfSemanticPageEvidence {
         let explicitBreakBefore: Bool
         var transitionBefore: PdfSemanticColumnTransition? = nil
         var trailingDiscretionaryHyphen: Bool = false
+        var roleConfidence: Double? = nil
+        var roleSignals: [String] = []
+        var isAligned: Bool = true
+        var alignmentBarrierBefore: Bool = false
     }
 
     struct TextLine {
@@ -73,8 +82,10 @@ struct PdfSemanticPageEvidence {
     // Only source-order fallback geometry can be independently revalidated after
     // excluding/cleaning folios. Rejected layout evidence retains its veto.
     var usesSourceOrder: Bool = false
+    var diagnostics: [PdfSemanticDiagnostic] = []
 
     func canSupplyBodyContext(excluding indexes: Set<Int>) -> Bool {
+        guard lines.allSatisfy({ $0.isAligned && !$0.alignmentBarrierBefore }) else { return false }
         if allowsPageContinuity { return true }
         guard usesSourceOrder else { return false }
         return Self.hasMonotonicRects(lines.indices.filter { !indexes.contains($0) }.map { lines[$0].rect })
@@ -114,50 +125,177 @@ struct PdfSemanticPageEvidence {
                         cleanup: PdfCleanupConfiguration, allowsPageContinuity: Bool = true,
                         usesSourceOrder: Bool = false) -> Self? {
         let actual = textLines(text)
-        guard !actual.isEmpty, !candidates.isEmpty else { return nil }
-        var result: [Line] = []
+        guard !actual.isEmpty else { return nil }
+        // Preserve the fully aligned fast path, including repeated text and
+        // bounded dehyphenation groups. Partial recovery never guesses which
+        // occurrence of repeated wording supplied a box.
+        var groups: [Range<Int>] = []
         var nextCandidate = 0
         for line in actual {
-            guard nextCandidate < candidates.count else { return nil }
+            guard nextCandidate < candidates.count else { break }
             let first = candidates[nextCandidate]
-            var matchedCount: Int?
-            // Page cleanup can join hyphenated physical lines. Accept only exact
-            // sequential normalization, never search for a repeated text occurrence.
+            var match: Range<Int>?
             for count in 1...min(4, candidates.count - nextCandidate) {
-                let group = Array(candidates[nextCandidate..<(nextCandidate + count)])
+                let range = nextCandidate..<(nextCandidate + count)
+                let group = candidates[range]
                 guard group.allSatisfy({ $0.lane == first.lane && $0.role == first.role }) else { break }
-                let cleaned = PdfTextCleaner.cleanPage(group.map(\.text).joined(separator: "\n"), configuration: cleanup)
-                if cleaned == line.text { matchedCount = count; break }
+                if PdfTextCleaner.cleanPage(group.map(\.text).joined(separator: "\n"), configuration: cleanup) == line.text {
+                    match = range
+                    break
+                }
             }
-            guard let count = matchedCount else { return nil }
-            result.append(Line(range: line.range, physicalIndex: line.index,
-                // A merged selection lacks a dependable one-line spacing box.
-                // It remains readable preserved content rather than a fake baseline.
-                rect: count == 1 ? first.rect : nil, fontSize: first.fontSize,
-                role: first.role, lane: first.lane, blockID: first.blockID,
-                explicitBreakBefore: first.explicitBreakBefore,
-                transitionBefore: count == 1 ? first.transitionBefore : nil,
-                trailingDiscretionaryHyphen: candidates[nextCandidate + count - 1].text
-                    .trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("\u{00AD}")))
-            nextCandidate += count
+            guard let match else { break }
+            groups.append(match)
+            nextCandidate = match.upperBound
         }
-        guard nextCandidate == candidates.count else { return nil }
-        return Self(lines: result, allowsPageContinuity: allowsPageContinuity, usesSourceOrder: usesSourceOrder)
+        let complete = groups.count == actual.count && nextCandidate == candidates.count
+        var result: [Line] = []
+        var diagnostics: [PdfSemanticDiagnostic] = []
+        if !allowsPageContinuity { diagnostics.append(.init(code: .unreliableReadingOrder)) }
+        if complete {
+            for (line, group) in zip(actual, groups) {
+                result.append(captured(line, candidates: candidates, group: group, diagnostics: &diagnostics))
+            }
+        } else {
+            let normalized = candidates.map { Optional(PdfTextCleaner.cleanPage($0.text, configuration: cleanup)) }
+            let alignment = uniqueOrderedMatches(actual: actual.map(\.text), source: normalized)
+            for (index, line) in actual.enumerated() {
+                guard let source = alignment.matches[index] else {
+                    let code: PdfSemanticDiagnosticCode = alignment.ambiguous.contains(index) ? .ambiguousText
+                        : alignment.conflicting.contains(index) ? .conflictingSourceOrder : .unmatchedText
+                    result.append(unmatched(line))
+                    diagnostics.append(.init(code: code, sourceRange: line.range))
+                    continue
+                }
+                var mapped = captured(line, candidates: candidates, group: source..<(source + 1), diagnostics: &diagnostics)
+                // Recovered equality does not revalidate an accepted column edge.
+                mapped.transitionBefore = nil
+                mapped.alignmentBarrierBefore = index > 0 && alignment.matches[index - 1] != source - 1
+                result.append(mapped)
+            }
+            if alignment.matches.count < candidates.count {
+                diagnostics.append(.init(code: .unusedSourceCandidates))
+            }
+        }
+        return Self(lines: result, allowsPageContinuity: allowsPageContinuity && complete,
+            usesSourceOrder: usesSourceOrder, diagnostics: diagnostics)
+    }
+
+    private static func captured(_ line: TextLine, candidates: [PdfSemanticLineCandidate],
+                                 group: Range<Int>, diagnostics: inout [PdfSemanticDiagnostic]) -> Line {
+        let first = candidates[group.lowerBound]
+        var rect = group.count == 1 ? first.rect : nil
+        if group.count > 1 {
+            diagnostics.append(.init(code: .mergedPhysicalLines, sourceRange: line.range))
+        } else if let value = rect {
+            if !validGeometry(value) {
+                diagnostics.append(.init(code: .invalidGeometry, sourceRange: line.range))
+                rect = nil
+            }
+        } else {
+            diagnostics.append(.init(code: .missingGeometry, sourceRange: line.range))
+        }
+        let confidences = candidates[group].compactMap(\.roleConfidence)
+        var signals: [String] = []
+        for candidate in candidates[group] {
+            for signal in candidate.roleSignals where !signals.contains(signal) { signals.append(signal) }
+        }
+        return Line(range: line.range, physicalIndex: line.index, rect: rect,
+            fontSize: first.fontSize, role: first.role, lane: first.lane, blockID: first.blockID,
+            explicitBreakBefore: first.explicitBreakBefore,
+            transitionBefore: group.count == 1 ? first.transitionBefore : nil,
+            trailingDiscretionaryHyphen: candidates[group.upperBound - 1].text
+                .trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("\u{00AD}"),
+            roleConfidence: confidences.count == group.count ? confidences.min() : nil, roleSignals: signals)
+    }
+
+    private static func unmatched(_ line: TextLine) -> Line {
+        Line(range: line.range, physicalIndex: line.index, rect: nil, fontSize: nil,
+            role: .unknown, lane: "unmapped", blockID: nil, explicitBreakBefore: false,
+            isAligned: false, alignmentBarrierBefore: true)
+    }
+
+    private static func validGeometry(_ rect: CGRect) -> Bool {
+        !rect.isNull && rect.minX.isFinite && rect.minY.isFinite
+            && rect.width.isFinite && rect.height.isFinite && rect.width > 0 && rect.height > 0
+            && rect.minX >= 0 && rect.minY >= 0 && rect.maxX <= 1 && rect.maxY <= 1
+    }
+
+    private struct Alignment {
+        var matches: [Int: Int] = [:]
+        var ambiguous: Set<Int> = []
+        var conflicting: Set<Int> = []
+    }
+
+    /// Linear indexing plus two monotonic scans. An anchor must be unique in
+    /// both streams AND ordered relative to every other unique anchor. Choosing
+    /// one arbitrary longest subsequence could assign a reordered line a false
+    /// geometry; both members of any crossing are therefore rejected.
+    private static func uniqueOrderedMatches(actual: [String], source: [String?]) -> Alignment {
+        let actualIndexes = Dictionary(grouping: actual.indices, by: { actual[$0] })
+        let sourceIndexes = Dictionary(grouping: source.indices.filter { source[$0] != nil }, by: { source[$0]! })
+        var result = Alignment()
+        var anchors: [(actual: Int, source: Int)] = []
+        for index in actual.indices {
+            guard let positions = sourceIndexes[actual[index]] else { continue }
+            guard positions.count == 1, actualIndexes[actual[index]]?.count == 1 else {
+                result.ambiguous.insert(index)
+                continue
+            }
+            anchors.append((index, positions[0]))
+        }
+        var suffixMin = Array(repeating: Int.max, count: anchors.count + 1)
+        for index in anchors.indices.reversed() {
+            suffixMin[index] = min(suffixMin[index + 1], anchors[index].source)
+        }
+        var prefixMax = -1
+        for (index, anchor) in anchors.enumerated() {
+            if anchor.source > prefixMax && anchor.source < suffixMin[index + 1] {
+                result.matches[anchor.actual] = anchor.source
+            } else {
+                result.conflicting.insert(anchor.actual)
+            }
+            prefixMax = max(prefixMax, anchor.source)
+        }
+        return result
     }
 
     func removingLines(_ removed: Set<Int>, from oldText: String, newText: String) -> Self? {
         let retained = lines.filter { !removed.contains($0.physicalIndex) }
         let actual = Self.textLines(newText)
-        guard retained.count == actual.count else { return nil }
+        guard !actual.isEmpty else { return nil }
+        let source = retained.map { try? $0.range.substring(in: oldText) }
+        let complete = retained.count == actual.count && zip(source, actual).allSatisfy { old, new in old == new.text }
+        let matching = complete ? Dictionary(uniqueKeysWithValues: actual.indices.map { ($0, $0) })
+            : Self.uniqueOrderedMatches(actual: actual.map(\.text), source: source).matches
         var remapped: [Line] = []
-        for (old, new) in zip(retained, actual) {
-            guard (try? old.range.substring(in: oldText)) == new.text else { return nil }
-            remapped.append(Line(range: new.range, physicalIndex: new.index,
-                rect: old.rect, fontSize: old.fontSize, role: old.role, lane: old.lane,
-                blockID: old.blockID, explicitBreakBefore: remapped.isEmpty ? false : old.explicitBreakBefore,
-                transitionBefore: old.transitionBefore,
-                trailingDiscretionaryHyphen: old.trailingDiscretionaryHyphen))
+        var rangeMap: [PdfTextRange: PdfTextRange] = [:]
+        var additions: [PdfSemanticDiagnostic] = []
+        for (index, line) in actual.enumerated() {
+            guard let oldIndex = matching[index] else {
+                remapped.append(Self.unmatched(line))
+                additions.append(.init(code: .cleanupAlignmentFailure, sourceRange: line.range))
+                continue
+            }
+            let old = retained[oldIndex]
+            rangeMap[old.range] = line.range
+            let adjacent = index > 0 && oldIndex > 0 && matching[index - 1] == oldIndex - 1
+                && retained[oldIndex - 1].physicalIndex + 1 == old.physicalIndex
+            remapped.append(Line(range: line.range, physicalIndex: line.index, rect: old.rect,
+                fontSize: old.fontSize, role: old.role, lane: old.lane, blockID: old.blockID,
+                explicitBreakBefore: index == 0 ? false : old.explicitBreakBefore,
+                transitionBefore: complete && adjacent ? old.transitionBefore : nil,
+                trailingDiscretionaryHyphen: old.trailingDiscretionaryHyphen,
+                roleConfidence: old.roleConfidence, roleSignals: old.roleSignals, isAligned: old.isAligned,
+                alignmentBarrierBefore: old.alignmentBarrierBefore || (!complete && index > 0 && !adjacent)))
         }
-        return Self(lines: remapped, allowsPageContinuity: allowsPageContinuity, usesSourceOrder: usesSourceOrder)
+        let remappedDiagnostics = diagnostics.compactMap { diagnostic -> PdfSemanticDiagnostic? in
+            guard let oldRange = diagnostic.sourceRange else { return diagnostic }
+            guard let newRange = rangeMap[oldRange] else { return nil }
+            return .init(code: diagnostic.code, sourceRange: newRange)
+        }
+        if !complete { additions.append(.init(code: .cleanupAlignmentFailure)) }
+        return Self(lines: remapped, allowsPageContinuity: allowsPageContinuity && complete,
+            usesSourceOrder: usesSourceOrder, diagnostics: remappedDiagnostics + additions)
     }
 }

@@ -62,11 +62,17 @@ enum PdfSemanticParagraphReconstructor {
 
     static func reconstruct(page: PdfPageContent, evidence: PdfSemanticPageEvidence?,
                             context: Context? = nil) -> PdfSemanticPageResult {
-        func fallback() -> PdfSemanticPageResult { .init(elements: page.elements, edges: nil) }
+        var diagnostics = evidence?.diagnostics ?? []
+        func fallback() -> PdfSemanticPageResult {
+            .init(elements: page.elements, edges: nil,
+                diagnostics: diagnostics + [.init(code: .reconstructionFallback)])
+        }
         guard let evidence, !evidence.lines.isEmpty else { return fallback() }
         let lines = evidence.lines
+        guard lines.contains(where: \.isAligned) else { return fallback() }
         guard let texts = text(for: lines, in: page.text) else { return fallback() }
-        let pagination = PdfSemanticPagination.candidates(pageIndex: page.pageIndex, lines: lines, texts: texts)
+        let pagination = PdfSemanticPagination.candidates(pageIndex: page.pageIndex, lines: lines, texts: texts,
+            onRejection: { diagnostics.append($0) })
         let allPaginationIndexes = Set(pagination.keys)
         var paginationIndexes = allPaginationIndexes
         let confirmedPagination = context?.pagination[page.pageIndex]
@@ -95,6 +101,10 @@ enum PdfSemanticParagraphReconstructor {
                 candidates: allPaginationIndexes, markers: repeatedMarkers) {
                 paginationIndexes.remove(index)
             }
+        }
+        for index in paginationIndexes.sorted() where confirmedPagination[index] == nil {
+            diagnostics.append(.init(code: pagination[index]?.separated == true
+                ? .paginationSequenceUnconfirmed : .paginationInsufficientSeparation, sourceRange: lines[index].range))
         }
         let pageProfile = profile(lines: lines, texts: texts, indexes: Array(lines.indices),
             excluding: repeatedMarkers.union(pagination.keys))
@@ -141,7 +151,9 @@ enum PdfSemanticParagraphReconstructor {
             let previous = index - 1
             let decision: PdfSemanticBoundary
             let sameLane = lines[previous].lane == lines[index].lane
-            if paginationIndexes.contains(previous) || paginationIndexes.contains(index) {
+            if lines[index].alignmentBarrierBefore && (lines[index].isAligned || lines[previous].isAligned) {
+                decision = .init(decision: .unresolved, reasons: [.insufficientEvidence])
+            } else if paginationIndexes.contains(previous) || paginationIndexes.contains(index) {
                 let confirmed = confirmedPagination[previous] != nil || confirmedPagination[index] != nil
                 decision = .init(decision: confirmed ? .newParagraph : .unresolved,
                     reasons: confirmed ? [.structuralBoundary] : [.insufficientEvidence])
@@ -246,7 +258,8 @@ enum PdfSemanticParagraphReconstructor {
                 return edge(index: index, elementID: element.id, lines: lines, profile: profile, first: first,
                     allowContinuity: evidence.allowsPageContinuity)
             }
-            return .init(elements: elements, edges: .init(first: pageEdge(first: true), last: pageEdge(first: false)))
+            return .init(elements: elements, edges: .init(first: pageEdge(first: true), last: pageEdge(first: false)),
+                diagnostics: diagnostics)
         } catch {
             // A metadata mismatch cannot drop source text or crash a PDF import.
             return fallback()
@@ -361,7 +374,7 @@ enum PdfSemanticParagraphReconstructor {
                ordinaryTypography(left), ordinaryTypography(right),
                compatibleFonts(lines[left].fontSize, lines[right].fontSize),
                coherent(a, b), lines[left].lane == lines[right].lane,
-               !lines[right].explicitBreakBefore, b.minY - a.minY <= height * 3,
+               !lines[right].explicitBreakBefore, !lines[right].alignmentBarrierBefore, b.minY - a.minY <= height * 3,
                abs(leading(a) - leading(b)) <= max(height * 0.5, width * 0.035) {
                 steps.append(b.minY - a.minY)
             }

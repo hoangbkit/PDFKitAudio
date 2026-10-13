@@ -108,9 +108,8 @@ final class PdfListeningBaselineTests: XCTestCase {
         let score = report("local-alignment-failure", elements: elements, pages: [page],
             gold: .init(paragraphs: [["0:0", "0:1", "0:2"]], skipped: ["0:3"]))
         assertConservation(score)
-        XCTExpectFailure("#12 pass 2: one unmatched line invalidates independent page-edge evidence") {
-            XCTAssertEqual(elements.filter { $0.kind == .pageFooter }.map(\.text), ["Page 17"])
-        }
+        XCTAssertEqual(elements.filter { $0.kind == .pageFooter }.map(\.text), ["Page 17"])
+        XCTAssertEqual(score.missedRunningMatter, 0)
     }
 
     func testGenuineHeadingRemainsReadableAndBlocksContinuation() throws {

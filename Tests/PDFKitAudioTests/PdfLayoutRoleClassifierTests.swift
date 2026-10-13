@@ -4,6 +4,24 @@ import XCTest
 @testable import PDFKitAudio
 
 final class PdfLayoutRoleClassifierTests: XCTestCase {
+    func testMaterializationRetainsClassifierConfidenceAndSignals() throws {
+        let blocks = [block(0, text: "• First item", x: 0.12, y: 0.12),
+                      block(1, text: "Ordinary paragraph", x: 0.12, y: 0.38)]
+        let analysis = analyze(blocks)
+        var candidates: [PdfSemanticLineCandidate] = []
+        let text = PdfLayoutAnalyzer.materialize(blocks: blocks, orderedBlockIDs: [0, 1], analysis: analysis,
+            semanticLines: { candidates = $0 })
+        let evidence = try XCTUnwrap(PdfSemanticPageEvidence.capture(text: text, candidates: candidates, cleanup: .minimal))
+        XCTAssertEqual(evidence.lines.count, blocks.count)
+        for line in evidence.lines {
+            let assignment = try XCTUnwrap(analysis.assignments.first { $0.blockID == line.blockID })
+            XCTAssertEqual(line.role, assignment.role)
+            XCTAssertEqual(line.roleConfidence, assignment.confidence)
+            XCTAssertEqual(line.roleSignals, assignment.signals)
+        }
+        XCTAssertFalse(evidence.lines[0].roleSignals.isEmpty)
+    }
+
     func testPaginationSequenceCanResolveActualLayoutRoleConflicts() throws {
         for header in [true, false] {
             var candidates: [PdfSemanticPagination.Candidate] = []

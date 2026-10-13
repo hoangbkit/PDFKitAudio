@@ -43,7 +43,7 @@ enum PdfSemanticPagination {
         options: [.caseInsensitive])
 
     static func candidates(pageIndex: Int, lines: [PdfSemanticPageEvidence.Line],
-                           texts: [String]) -> [Int: Candidate] {
+                           texts: [String], onRejection: ((PdfSemanticDiagnostic) -> Void)? = nil) -> [Int: Candidate] {
         guard pageIndex >= 0, lines.count == texts.count else { return [:] }
         let patterns = texts.map(parse)
         // Independent prose supplies a size reference, never the number itself.
@@ -66,23 +66,28 @@ enum PdfSemanticPagination {
         let lastTwo = positioned.sorted { lines[$0].rect!.maxY > lines[$1].rect!.maxY }.prefix(2)
         var result: [Int: Candidate] = [:]
         for index in lines.indices {
-            guard let value = patterns[index], valid(lines[index].rect), let rect = lines[index].rect,
-                  rect.width <= 0.30 else { continue }
+            guard let value = patterns[index] else { continue }
+            func reject(_ code: PdfSemanticDiagnosticCode) {
+                onRejection?(.init(code: code, sourceRange: lines[index].range))
+            }
+            guard valid(lines[index].rect), let rect = lines[index].rect, rect.width <= 0.30 else {
+                reject(.paginationGeometryRejected); continue
+            }
             let requiresSequence: Bool
             switch lines[index].role {
             case .body, .unknown, .runningMatter: requiresSequence = false
             // These page-local guesses compete with document-level pagination.
             // Only a corroborated sequence may override them, never a label alone.
             case .footnote, .pullQuote: requiresSequence = true
-            default: continue // Headings, lists, tables, captions and sidebars remain barriers.
+            default: reject(.paginationRoleConflict); continue // Policy is unchanged in pass 2.
             }
-            if let size = lines[index].fontSize, !size.isFinite || size <= 0 { continue }
-            if let font, let size = lines[index].fontSize, size > font * 1.25 { continue }
-            if let height, rect.height > height * 1.5 { continue }
+            if let size = lines[index].fontSize, !size.isFinite || size <= 0 { reject(.paginationGeometryRejected); continue }
+            if let font, let size = lines[index].fontSize, size > font * 1.25 { reject(.paginationGeometryRejected); continue }
+            if let height, rect.height > height * 1.5 { reject(.paginationGeometryRejected); continue }
             let side: Side
             if rect.maxY <= 0.12 { side = .header }
             else if rect.minY >= 0.88 { side = .footer }
-            else { continue }
+            else { reject(.paginationGeometryRejected); continue }
             let neighbors = side == .header ? firstTwo : lastTwo
             let nearest = neighbors.first { $0 != index }.flatMap { lines[$0].rect }
             let gap = nearest.map { side == .header ? $0.minY - rect.maxY : rect.minY - $0.maxY }

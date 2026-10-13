@@ -25,6 +25,7 @@ struct PdfSemanticPageEdges: Sendable {
 struct PdfSemanticPageResult {
     let elements: [PdfSemanticElement]
     let edges: PdfSemanticPageEdges?
+    var diagnostics: [PdfSemanticDiagnostic] = []
 }
 
 enum PdfSemanticContinuity {

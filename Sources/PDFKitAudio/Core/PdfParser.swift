@@ -262,7 +262,8 @@ public final class PdfParser: Sendable {
             let reconstructed = PdfSemanticParagraphReconstructor.reconstruct(page: page, evidence: evidence, context: semanticContext)
             return PdfPageContent(pageIndex: page.pageIndex, nativeText: page.nativeText,
                 text: page.text, extractionSource: page.extractionSource,
-                confidence: page.confidence, elements: reconstructed.elements, continuityEdges: reconstructed.edges)
+                confidence: page.confidence, elements: reconstructed.elements, continuityEdges: reconstructed.edges,
+                semanticDiagnostics: reconstructed.diagnostics)
         }
         semanticEvidence.removeAll()
 
@@ -278,7 +279,8 @@ public final class PdfParser: Sendable {
                     extractionSource: page.extractionSource,
                     confidence: page.confidence,
                     elements: page.reconstructedElements,
-                    continuityEdges: page.continuityEdges
+                    continuityEdges: page.continuityEdges,
+                    semanticDiagnostics: page.semanticDiagnostics
                 )
             }
         }

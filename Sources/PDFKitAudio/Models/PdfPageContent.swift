@@ -40,6 +40,9 @@ public struct PdfPageContent: Identifiable, Hashable, Sendable {
     /// Derived semantic content does not redefine canonical page equality/hash.
     let reconstructedElements: [PdfSemanticElement]?
     let continuityEdges: PdfSemanticPageEdges?
+    /// Evidence/fallback diagnostics scoped to cleaned `text`. Like derived
+    /// semantic content, these do not redefine canonical page equality/hash.
+    public let semanticDiagnostics: [PdfSemanticDiagnostic]
 
     public init(
         pageIndex: Int,
@@ -54,7 +57,8 @@ public struct PdfPageContent: Identifiable, Hashable, Sendable {
 
     init(pageIndex: Int, nativeText: String, text: String,
          extractionSource: PdfExtractionSource, confidence: Double,
-         elements: [PdfSemanticElement]?, continuityEdges: PdfSemanticPageEdges? = nil) {
+         elements: [PdfSemanticElement]?, continuityEdges: PdfSemanticPageEdges? = nil,
+         semanticDiagnostics: [PdfSemanticDiagnostic] = []) {
         self.pageIndex = pageIndex
         self.nativeText = nativeText
         self.text = text
@@ -62,6 +66,7 @@ public struct PdfPageContent: Identifiable, Hashable, Sendable {
         self.confidence = min(1, max(0, confidence))
         self.reconstructedElements = elements
         self.continuityEdges = continuityEdges
+        self.semanticDiagnostics = semanticDiagnostics
     }
 
     public var isOCRSourced: Bool { extractionSource == .ocr }
