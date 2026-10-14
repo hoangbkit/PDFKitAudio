@@ -1,0 +1,145 @@
+# Changelog
+
+Notable user-facing changes to PDFKitAudio are recorded here. This file starts with
+the changes after the `1.1.0` tag; earlier releases are not retroactively
+summarized.
+
+## [Unreleased] — planned 1.2.0
+
+This is a **minor, additive release** planned from the changes since `1.1.0`,
+including the typed semantic output merged to `master` and
+[listening output PR #13](https://github.com/hoangbkit/PDFKitAudio/pull/13).
+**No `1.2.0` release tag has been published by this changelog update.**
+
+### Added
+
+- **Typed semantic output:** `PdfPageContent.elements`,
+  `PdfChapter.elements` / `semanticContent`, and
+  `PdfBook.semanticDocument` expose paragraphs, headings, lists, and other
+  structures with boundary decisions, continuation metadata, and source spans.
+  The value models are immutable, Codable, and Sendable where applicable.
+- **Semantic conversion:** `toPlainText(options:)`,
+  `toMarkdown(options:)`, and `toHTML(options:)` on the supported book,
+  chapter, and semantic-document types. Conversion filters are presentation
+  choices; they do not change the parser's source text or decisions.
+- **Listening output API:** `PdfBook.readingResult(policy:)` and
+  `readingResultAsync(policy:)` return a `PdfReadingResult` with
+  `items`, included `blocks`, inspectable `omissions`, and
+  `toPlainText(separator:)`. Reading items retain their type, decision,
+  evidence, policy reason, contributing semantic element IDs, and cleaned-page
+  source spans. The same policy APIs are available on
+  `PdfSemanticDocument`, without parser-only reconstruction evidence.
+- **Listening preset:** `PdfParserConfiguration.listening` uses minimal
+  cleanup to keep margins available for later skip decisions. Existing default
+  parser configuration is unchanged. `PdfReadingPolicy.listening`,
+  `.includeAll`, and customizable footnote, caption, table, running-matter,
+  and kind-level overrides allow apps to change speech inclusion without
+  reparsing the PDF.
+- **Diagnostics:** `PdfPageContent.semanticDiagnostics` records
+  evidence-alignment, pagination, reconciliation, and conservative fallback
+  reasons with cleaned-page source coordinates where applicable.
+- **Shared demo:** Reading view with Included / Skipped / Uncertain / All
+  inspection, source-span navigation, policy controls, and text copy/export.
+  On iOS, the home screen lists chapters; a chapter opens into a full-height
+  content view, with controls moved into a toolbar-presented settings sheet.
+
+### Improved and fixed
+
+- Reconstruct compatible logical paragraphs across physical line wraps, accepted
+  block/column transitions, and supported page boundaries while retaining
+  meaningful paragraph, chapter, and structural barriers.
+- Recognize corroborated page numbers and repeated running headers/footers using
+  shared geometry, typography, and sequence evidence, including supported inset,
+  sparse, and dash-decorated folios. Confirmed margins can be skipped without
+  becoming spoken text.
+- Reconcile provisional semantic elements with document-level evidence,
+  including splitting exactly attributable mixed blocks, preserving uncertain
+  content, and retaining source-ownership information.
+- Allow a body paragraph to continue across **confirmed omitted** running
+  matter when the independent continuation checks pass. Retained omission items
+  remain separately inspectable; including running matter blocks a join across
+  that content. Excluding an arbitrary caption/footnote/table does **not**
+  authorize a new join.
+- Improve conservative evidence recovery after partial line-alignment failures:
+  ambiguous, reordered, or unsupported regions remain readable and do not
+  trigger speculative paragraph joins.
+- Preserve canonical page text, source attribution, and the existing
+  audiobook-script / chunking paths separately from the new listening result.
+
+### Compatibility and behavior notes
+
+- The new APIs are additive; existing `PdfParser` initializers,
+  `PdfBook.allPlainText()`, `PdfChapter.plainText`, conversion paths, and
+  audiobook segmentation remain available. **Using the new listening output
+  requires an explicit consumer migration.**
+- One intentional parsing/cleanup behavior change: when reliable line evidence
+  is available, a rejected running-matter candidate no longer falls back to
+  deletion solely because it is first or last in the selected text. Legacy
+  text-only cases retain their existing recurrence requirements.
+- `readingResult()` returns **logical reading blocks**, not synthesis-sized
+  TTS chunks. Apps still own chunking, synthesis, caching, and playback.
+- `sourceElementIDs` reference elements of the input semantic document.
+  `PdfSourceSpan` source ranges use **UTF-16 offsets into cleaned
+  `PdfPageContent.text`**, not raw PDF glyph or exported-text offsets.
+- `omissions` reports retained skipped content only. Text already removed by
+  a legacy cleanup configuration cannot be restored or inspected with the
+  reading API. Use the listening preset when that evidence is needed.
+- Serialized/manual semantic documents do not carry private parser evidence;
+  a header/footer label alone is not proof that it should be skipped.
+- Minimum supported platforms remain **macOS 15** and **iOS 26**.
+
+### Migration example
+
+```swift
+import PDFKitAudio
+
+// Prefer this preset for PDF-to-speech imports.
+let parser = PdfParser(configuration: .listening)
+let book = try await parser.parseAsync(at: pdfURL)
+let reading = try await book.readingResultAsync(policy: .listening)
+
+// Feed logical blocks, not page.text or chapter.plainText, to the app's
+// existing speech segmentation pipeline.
+for item in reading.blocks {
+    let spokenText = item.element.text
+    let sourceSpans = item.element.sourceSpans
+    // App-owned TTS chunking / scheduling uses spokenText.
+}
+
+// Optional inspection of retained content excluded from speech.
+let skipped = reading.omissions
+```
+
+For chapter-based apps (such as Spokio and ReadAloud), group reading items by
+their **first contributing semantic element's owning chapter**, instead of
+splitting joined paragraphs at physical page or artificial section boundaries.
+Keep meaningful block boundaries and source locators when adapting to app
+storage. Updating those consuming apps is separate from the package release.
+
+### Known limitations and validation
+
+- Paragraph reconstruction remains conservative: incomplete geometry, unsafe
+  reading order, unsupported layouts, or ambiguous evidence may leave
+  paragraphs unresolved or content preserved rather than guessing. Mixed
+  meaningful title/folio text within a single physical line still needs more
+  precise evidence for partial-line separation.
+- Page-number and running-matter detection depends on corroboration; isolated,
+  short, or atypical documents may keep numbers readable rather than
+  incorrectly omitting meaningful text.
+- Font metadata conversion, deeply nested outlines, and repeated very-long
+  paragraph joins have **unresolved crash/resource risks** documented in
+  [issue #14](https://github.com/hoangbkit/PDFKitAudio/issues/14).
+  These are source-review risks, **not** demonstrated crashes on ordinary PDFs.
+- CI exercises the package and demo on Apple toolchains, but green unit tests
+  do not establish accuracy or performance across arbitrary real-world PDFs.
+  Real-document, device, OCR-recognition, and long-book memory/time validation
+  should be completed before treating the new pipeline as fully hardened.
+
+### Further documentation
+
+- [Listening-output contract and acceptance cases](docs/LISTENING_OUTPUT.md)
+- [Typed semantic-output documentation](docs/SEMANTIC_OUTPUT.md)
+- [Demo usage and platform notes](Demo/README.md)
+- [PR #13](https://github.com/hoangbkit/PDFKitAudio/pull/13)
+
+[Unreleased]: https://github.com/hoangbkit/PDFKitAudio/compare/1.1.0...feature/listening-pass-1
