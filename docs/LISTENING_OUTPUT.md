@@ -1,12 +1,13 @@
-# Listening output: contracts and evidence (passes 1–4)
+# Listening output: contracts and evidence (passes 1–5)
 
 Tracking: [issue #12](https://github.com/hoangbkit/PDFKitAudio/issues/12).
 Baseline: `6f386ba` (master). Pass 1 adds value models, executable desired
 outcomes, and compatibility tests. Pass 2 adds conservative partial evidence
 recovery and public fallback diagnostics. Pass 3 shares document decisions
 between cleanup and retained semantics. Pass 4 reconciles provisional elements
-against those frozen decisions. **There is no listening preset or parser-to-reading
-factory yet.** Complete body-flow assembly and policy evaluation belong to passes 5–6. Demo adoption
+against those frozen decisions. Pass 5 builds an internal derived body flow across
+confirmed running matter. **There is no public listening preset or parser-to-reading
+factory yet.** Policy evaluation and public access belong to pass 6; demo adoption
 belongs to pass 7.
 
 ## Product contract
@@ -225,8 +226,60 @@ deduplicated. Interval indexing avoids scanning every element against every line
 
 This pass separates whole, exactly mapped source lines inside mixed elements.
 It does not invent a box for part of a physical line, guess through an ambiguous
-mapping, or join body paragraphs across retained running matter. Those body-flow
-joins remain pass 5. The reading preset/factory remains pass 6.
+mapping. Reconciliation itself does not join body paragraphs; the separate
+pass-5 assembly below consumes its confirmed identities. The reading preset/factory
+remains pass 6.
+
+## Pass 5: complete body flow
+
+`PdfReadingFlowBuilder` is an internal assembly stage for the future public reading
+factory. Page reconstruction retains compact proof after reconciliation: confirmed
+running-matter identities, eligible first/last body edges, and supported or rejected
+same-page connections. It retains no line text, PDFKit objects, or layout graphs.
+Dropping native text does not drop these facts. Manually assigning a header/footer
+kind supplies no such proof and cannot authorize a join.
+
+The assembler walks accepted content order and crosses only confirmed running
+matter. The first/last **non-running element** must be supported prose: searching
+past a heading, footnote, caption, table, code, poetry, formula, list, or uncertain
+block is forbidden. Same-page gaps reuse the existing spacing/indentation/style
+checks; column transitions also require the accepted direct column edge. Page
+transitions require consecutive page indexes, reliable independent body profiles,
+compatible style/direction, and body geometry near the page edges. Fullness and
+margin return support a wrap; punctuation or capitalization alone cannot establish
+one. Missing/empty/running-matter-only pages and duplicate page indexes block joins.
+
+Supported physical wraps use the shared text joiner. Explicit discretionary-hyphen
+cues allow word repair; meaningful hard hyphens remain. CJK spacing, UTF-16 output
+offsets, every source span, and internal continuation reasons are retained. A new
+`confirmedRunningMatter` boundary reason identifies joins across confirmed margins.
+Skipped occurrences remain separate entries at their original anchors; the joined
+paragraph appears once at its first body occurrence. Source spans can therefore
+interleave **across entries**, while remaining ordered inside each paragraph.
+
+Canonical page elements, canonical text, and generic export filtering still use
+their existing paths. Excluding arbitrary content in an export does not invoke
+reading assembly. Pass 5's internal lineage references page-local semantic elements;
+pass 6 must translate those contributors to the public input semantic document and
+apply inclusion policy. The assembler itself accepts no user exclusion list.
+
+`PdfChapterBuilder.bodyFlowBarriers` reuses the TOC/heuristic boundary selection.
+Artificial 25-page sections create no barrier; the reading paragraph is anchored
+to the section containing its starting page. Confirmed repeated “Chapter II”
+headers are now ignored by heuristic chapter detection, preventing false chapter
+splits. A genuine heading or unconfirmed occurrence still establishes a barrier.
+This is the only intentional change to canonical chapter selection in this pass.
+
+The flow builder accepts a cancellation checkpoint and performs a source-order
+walk, with indexed same-page connections. It does not re-run extraction, OCR,
+classification, or layout. Existing full-paragraph text/span concatenation costs
+still apply to very long paragraphs; Apple performance measurement remains pass 8.
+
+`PdfReadingFlowTests` adds 22 tests for exact joins and non-joins, all structural
+barriers, source-occurrence accounting, Unicode/hyphens, multi-page chains,
+TOC versus artificial grouping, retained versus cleanup-removed folios, native
+PDFKit integration, mocked OCR, native-text retention, determinism, and cancellation.
+These tests are written but have not been executed on Apple platforms here.
 
 ## Baseline and desired outcomes
 
@@ -242,7 +295,7 @@ it is not the not-yet-implemented listening policy.
 
 | Case | Desired outcome | Baseline source finding / owner |
 | --- | --- | --- |
-| Retained page footer/header between body fragments | One exact combined paragraph; pagination omitted | Literal endpoint check prevents join; pass 5 |
+| Retained page footer/header between body fragments | One exact combined paragraph; pagination omitted | Pass 5 derives body adjacency while canonical export remains unchanged; Apple execution pending |
 | Native dash-decorated folios | Three folios classified/omitted; prose retained | Pass 3 uses exact dash grammar plus sequence evidence; Apple execution pending |
 | Three established sequence members plus sparse fourth page | Fourth folio classified using document evidence | Pass 3 reuses established placement; Apple execution pending |
 | Repeated separated folios at y=0.85 | Resolve using document evidence | Pass 3 confirms recurring inset placement; Apple execution pending |
@@ -250,11 +303,11 @@ it is not the not-yet-implemented listening policy.
 | Numeric body content | Exact paragraph, no omitted number | Passing protection contract |
 | Genuine chapter heading | Heading readable; two separate body paragraphs | Passing protection contract |
 
-Only the retained-pagination continuation case still uses a **strict, narrowly
-scoped `XCTExpectFailure`** assertion (pass 5). Extraction, evidence prerequisites and source
-conservation assertions remain outside the wrapper. Unexpected success is a
-failure so a later pass must retire the wrapper when it fixes that case.
-These are tracked known failures, not skipped tests or weakened expected text.
+Pass 5 removes the last `XCTExpectFailure` wrapper. The retained-pagination case
+now exercises internal reading assembly and asserts exact output plus zero false
+splits. This is a derived reading-view assertion; the canonical semantic builder
+intentionally keeps retained margin elements in source order. None of the issue-12
+baseline cases remain marked expected failures, but Apple execution is pending.
 Pass 2 removes the alignment-case wrapper and adds 15 focused regressions for
 recovery, repeated/crossing matches, candidate gaps, cleanup rebasing, role
 metadata, geometry diagnostics, and the public parser path with mocked OCR.
@@ -299,7 +352,8 @@ Unicode/source mapping, and `.never` behavior tests remain compatibility gates.
 
 Pass 2 passed Swift grammar parsing for all 12 changed/new Swift files and
 `git diff --check`. Pass 3 passed the same checks across 11 changed/new Swift
-files. Pass 4 passed those checks for five changed/new Swift files.
+files. Pass 4 passed those checks for five changed/new Swift files. Pass 5 passed
+them for 11 changed/new Swift files, including the demo boundary-reason label.
 Grammar parsing is not Swift compilation or type checking.
 
 Apple execution is pending for this pass. The source-level findings above are
@@ -310,7 +364,7 @@ failures as confirmed runtime results until an Apple test run supplies them.
 On the supported macOS toolchain:
 
 ```sh
-swift test --filter 'PdfReadingContractTests|PdfListeningBaselineTests|PdfSemanticEvidenceRecoveryTests|PdfLayoutRoleClassifierTests|PdfDocumentRunningMatterTests|PdfSemanticReconciliationTests'
+swift test --filter 'PdfReadingContractTests|PdfListeningBaselineTests|PdfSemanticEvidenceRecoveryTests|PdfLayoutRoleClassifierTests|PdfDocumentRunningMatterTests|PdfSemanticReconciliationTests|PdfReadingFlowTests'
 swift test --filter 'PdfSemanticParagraphTests|PdfSemanticContinuityTests|PdfSemanticPaginationTests|PdfSemanticConversionTests|PdfChapterBuilderTests|PdfCleanupParserTests|PdfDocumentTextCleanerTests|PdfGeometryAwareDocumentTextCleanerTests|PdfGeometryAwareDocumentTextCleanerIntegrationTests|PdfLayoutPhase3Tests'
 ```
 

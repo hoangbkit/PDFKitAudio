@@ -38,6 +38,7 @@ private extension PdfBoundaryReason {
         case .textualContinuation: return "Text continuation cue"
         case .lineExtent: return "Outgoing line extent"
         case .acceptedReadingOrder: return "Accepted reading order"
+        case .confirmedRunningMatter: return "Confirmed header or footer"
         }
     }
 }

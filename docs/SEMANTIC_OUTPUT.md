@@ -196,6 +196,14 @@ conservatively invalidated; unchanged elements retain their identities. Canonica
 page text is unchanged. Accepted and rejected corrections are available through
 `page.semanticDiagnostics`; full details are in the listening pipeline document.
 
+Issue #12 pass 5 adds a separate internal reading-flow assembler. It crosses
+parser-confirmed running matter using retained scalar body-edge facts and accepted
+same-page connections, without changing canonical page elements or generic export
+filtering. Actual TOC/heuristic chapter boundaries block joins; artificial sections
+do not. Confirmed running headers are excluded from heuristic chapter detection so
+repeated chapter titles no longer create false chapter starts. Public reading policy
+and the factory remain pass 6; see `LISTENING_OUTPUT.md`.
+
 On the native/OCR source-order fallback path, body-context reliability is checked
 again after excluding pagination candidates or after cleanup removes them. The
 remaining geometry must contain at least three lines in monotonic, overlapping

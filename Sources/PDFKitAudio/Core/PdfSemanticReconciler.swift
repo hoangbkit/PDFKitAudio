@@ -140,7 +140,9 @@ enum PdfSemanticReconciler {
             PdfSemanticPageEdges(first: retainedEdge($0.first, element: finalized.first),
                 last: retainedEdge($0.last, element: finalized.last))
         }
-        return .init(elements: finalized, edges: edges, diagnostics: diagnostics)
+        var result = PdfSemanticPageResult(elements: finalized, edges: edges, diagnostics: diagnostics)
+        result.bodyFlow.runningMatterIDs = Set(acceptedIndexes.map { finalized[$0].id })
+        return result
     }
 
     private static let structuralBoundary = PdfSemanticBoundary(decision: .newParagraph, reasons: [.structuralBoundary])

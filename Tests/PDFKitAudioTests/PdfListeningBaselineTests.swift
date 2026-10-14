@@ -3,8 +3,7 @@ import PDFKit
 import XCTest
 @testable import PDFKitAudio
 
-/// Pass-1 desired outcomes are scoped strict expected failures, not weakened
-/// goldens. Remove each wrapper when its implementation pass resolves the gap.
+/// Listening acceptance cases, promoted from the original strict expected failures.
 final class PdfListeningBaselineTests: XCTestCase {
     private let outgoing = [
         "Larger documents require careful reading order.",
@@ -23,7 +22,7 @@ final class PdfListeningBaselineTests: XCTestCase {
         let pages = try reconstruct(inputs)
         XCTAssertEqual(pages[0].elements.last?.kind, .pageFooter)
         XCTAssertEqual(pages[1].elements.first?.kind, .pageHeader)
-        let elements = PdfSemanticContentBuilder.elements(from: pages)
+        let elements = PdfReadingFlowBuilder.entries(from: pages).map(\.element)
         let score = report("retained-pagination-continuation", elements: elements, pages: pages,
             gold: .init(paragraphs: [["0:0", "0:1", "0:2", "1:1", "1:2", "1:3"]], skipped: ["0:3", "1:0"]))
         assertConservation(score)
@@ -31,9 +30,8 @@ final class PdfListeningBaselineTests: XCTestCase {
         XCTAssertEqual(score.falseMerges, 0)
         XCTAssertEqual(score.unresolvedParagraphs, 0)
         let spoken = elements.filter { $0.kind != .pageFooter && $0.kind != .pageHeader }
-        XCTExpectFailure("#12 pass 5: retained running matter blocks page-edge body adjacency") {
-            XCTAssertEqual(spoken.map(\.text), [(outgoing + incoming).joined(separator: " ")])
-        }
+        XCTAssertEqual(spoken.map(\.text), [(outgoing + incoming).joined(separator: " ")])
+        XCTAssertEqual(score.falseSplits, 0)
     }
 
     func testNativeDashDecoratedFoliosSurviveTheRealRoleClassifierAsPagination() throws {
@@ -191,7 +189,7 @@ final class PdfListeningBaselineTests: XCTestCase {
         return pages.map { page in
             let result = PdfSemanticParagraphReconstructor.reconstruct(page: page, evidence: evidence[page.pageIndex], context: context)
             return .init(pageIndex: page.pageIndex, nativeText: page.text, text: page.text, extractionSource: .native,
-                confidence: 1, elements: result.elements, continuityEdges: result.edges)
+                confidence: 1, elements: result.elements, continuityEdges: result.edges, bodyFlow: result.bodyFlow)
         }
     }
 

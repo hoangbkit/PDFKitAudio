@@ -268,7 +268,7 @@ public final class PdfParser: Sendable {
             return PdfPageContent(pageIndex: page.pageIndex, nativeText: page.nativeText,
                 text: page.text, extractionSource: page.extractionSource,
                 confidence: page.confidence, elements: reconstructed.elements, continuityEdges: reconstructed.edges,
-                semanticDiagnostics: reconstructed.diagnostics)
+                semanticDiagnostics: reconstructed.diagnostics, bodyFlow: reconstructed.bodyFlow)
         }
         semanticEvidence.removeAll()
 
@@ -285,7 +285,8 @@ public final class PdfParser: Sendable {
                     confidence: page.confidence,
                     elements: page.reconstructedElements,
                     continuityEdges: page.continuityEdges,
-                    semanticDiagnostics: page.semanticDiagnostics
+                    semanticDiagnostics: page.semanticDiagnostics,
+                    bodyFlow: page.bodyFlow
                 )
             }
         }
