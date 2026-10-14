@@ -20,6 +20,7 @@ struct ContentView: View {
     @State private var exportName = "Output.txt"
     @State private var showsDocumentDetails = false
 #if os(iOS)
+    @State private var showsChapterSettings = false
     @State private var chapterPath: [String] = []
 #endif
 
@@ -30,6 +31,9 @@ struct ContentView: View {
             }
             .sheet(isPresented: $showsOptions) { DemoConversionControls(model: model) }
             .sheet(isPresented: $showsDocumentDetails) { documentDetailsSheet }
+#if os(iOS)
+            .sheet(isPresented: $showsChapterSettings) { chapterSettingsSheet }
+#endif
             .fileImporter(isPresented: $isImporting, allowedContentTypes: [.pdf], allowsMultipleSelection: false) { result in
                 switch result {
                 case let .success(urls): if let url = urls.first { model.load(url: url) }
@@ -63,13 +67,19 @@ struct ContentView: View {
             chaptersHome
                 .navigationTitle(model.book == nil ? "PDFKitAudio" : "Chapters")
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItemGroup(placement: .topBarTrailing) { iOSActions } }
+                .toolbar { ToolbarItemGroup(placement: .topBarTrailing) { homeActions } }
                 .navigationDestination(for: String.self) { chapterID in
                     if let chapter = model.book?.chapters.first(where: { $0.id == chapterID }) {
                         detail
                             .navigationTitle(chapter.title)
                             .navigationBarTitleDisplayMode(.inline)
-                            .toolbar { ToolbarItemGroup(placement: .topBarTrailing) { iOSActions } }
+                            .toolbar {
+                                ToolbarItem(placement: .topBarTrailing) {
+                                    Button { showsChapterSettings = true } label: {
+                                        Label("Chapter Settings", systemImage: "gearshape")
+                                    }
+                                }
+                            }
                     } else {
                         ContentUnavailableView("Chapter Unavailable", systemImage: "book.closed")
                     }
@@ -78,6 +88,7 @@ struct ContentView: View {
                 .onChange(of: model.book.map { ObjectIdentifier($0) }) { _, _ in
                     chapterPath.removeAll()
                     showsDocumentDetails = false
+                    showsChapterSettings = false
                 }
         }
 #endif
@@ -148,7 +159,7 @@ struct ContentView: View {
         }
     }
 
-    private var iOSActions: some View {
+    private var homeActions: some View {
         Group {
             if model.book != nil {
                 Button { showsDocumentDetails = true } label: {
@@ -170,48 +181,197 @@ struct ContentView: View {
         model.selectedChapterID = id
         model.scope = .chapter
         model.viewMode = .read
+        showsChapterSettings = false
         chapterPath = [id]
     }
 #endif
 
     @ViewBuilder private var documentDetailsSheet: some View {
 #if os(iOS)
-        if let book = model.book {
-            NavigationStack {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        documentSummary(book)
-                        if let description = model.exampleDescription {
-                            Text(description).font(.callout).foregroundStyle(.secondary)
-                        }
-                        if !book.tableOfContents.isEmpty {
-                            Divider()
-                            Text("Outline").font(.headline)
-                            DemoOutlineRows(items: book.tableOfContents, model: model) {
-                                // Outline selection intentionally opens Source for the selected chapter.
-                                showsDocumentDetails = false
-                                if let id = model.selectedChapterID { chapterPath = [id] }
-                            }
-                        }
-                        Divider()
-                        Button("Copy Canonical Page Text") { model.copyCanonicalText() }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(20)
-                }
-                .navigationTitle("Document Details")
-                .navigationBarTitleDisplayMode(.inline)
+        NavigationStack {
+            documentDetailsPage
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Done") { showsDocumentDetails = false }
                     }
                 }
-            }
         }
 #else
         EmptyView()
 #endif
     }
+
+#if os(iOS)
+    private var documentDetailsPage: some View {
+        ScrollView {
+            if let book = model.book {
+                VStack(alignment: .leading, spacing: 16) {
+                    documentSummary(book)
+                    if let description = model.exampleDescription {
+                        Text(description).font(.callout).foregroundStyle(.secondary)
+                    }
+                    if !book.tableOfContents.isEmpty {
+                        Divider()
+                        Text("Outline").font(.headline)
+                        DemoOutlineRows(items: book.tableOfContents, model: model) {
+                            showsChapterSettings = false
+                            showsDocumentDetails = false
+                            if let id = model.selectedChapterID { chapterPath = [id] }
+                        }
+                    }
+                    Divider()
+                    Button("Copy Canonical Page Text") { model.copyCanonicalText() }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(20)
+            }
+        }
+        .navigationTitle("Document Details")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var chapterSettingsSheet: some View {
+        NavigationStack {
+            Form {
+                Section("View") {
+                    Picker("Content View", selection: $model.viewMode) {
+                        ForEach(DemoViewModel.ViewMode.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    Picker("Content Scope", selection: $model.scope) {
+                        ForEach(DemoViewModel.Scope.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                }
+
+                if model.viewMode == .read {
+                    Section("Reading Filter") {
+                        Picker("Show", selection: $model.readingFilter) {
+                            ForEach(DemoViewModel.ReadingFilter.allCases) { Text($0.rawValue).tag($0) }
+                        }
+                        Text("Uncertain content remains readable. Skipped content can still be inspected.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    Section("Listening Options") {
+                        Toggle("Footnotes", isOn: $model.readingPolicy.includesFootnotes)
+                        Toggle("Captions", isOn: $model.readingPolicy.includesCaptions)
+                        Toggle("Tables", isOn: $model.readingPolicy.includesTables)
+                        Toggle("Confirmed Headers and Footers", isOn: $model.readingPolicy.includesRunningMatter)
+                        Button("Reset to Listening Defaults") { model.readingPolicy = .listening }
+                        Button("Include All Content") { model.readingPolicy = .includeAll }
+                    }
+                    Section("Reading Actions") {
+                        Button("Copy Included Text") { model.copyReadingText() }
+                            .disabled(!model.canUseReading)
+                        Button("Export Included Text…") {
+                            showsChapterSettings = false
+                            exportReading()
+                        }.disabled(!model.canUseReading)
+                    }
+                }
+
+                if model.viewMode == .source, let book = model.book, !book.pages.isEmpty {
+                    Section("Source Options") {
+                        Picker("Page", selection: $model.selectedPageIndex) {
+                            ForEach(book.pages, id: \.pageIndex) { page in
+                                Text("Page \(page.pageIndex + 1)").tag(page.pageIndex)
+                            }
+                        }
+                        Picker("Source", selection: $model.sourceMode) {
+                            ForEach(DemoViewModel.SourceMode.allCases) { Text($0.rawValue).tag($0) }
+                        }
+                        if let page = model.selectedPage {
+                            Button("Copy Page Text") { model.copy(page.text) }
+                        }
+                    }
+                }
+
+                if model.viewMode == .export {
+                    Section("Export Options") {
+                        Picker("Format", selection: $model.format) {
+                            ForEach(DemoViewModel.ExportFormat.allCases) { Text($0.rawValue).tag($0) }
+                        }
+                        Toggle("Include Chapter Titles", isOn: $model.includeChapterTitles)
+                        Picker("Element Filter", selection: $model.filterMode) {
+                            ForEach(DemoViewModel.FilterMode.allCases) { Text($0.rawValue).tag($0) }
+                        }
+                        if model.filterMode != .all {
+                            HStack {
+                                Button("Select All") { model.filterKinds = Set(PdfElementKind.allCases) }
+                                Spacer()
+                                Button("Clear") { model.filterKinds = [] }
+                            }
+                            ForEach(PdfElementKind.allCases, id: \.self) { kind in
+                                Toggle(kind.demoTitle, isOn: Binding(
+                                    get: { model.filterKinds.contains(kind) },
+                                    set: { if $0 { model.filterKinds.insert(kind) }
+                                           else { model.filterKinds.remove(kind) } }
+                                ))
+                            }
+                        }
+                        if model.format == .html {
+                            Picker("HTML Container", selection: $model.htmlFormat) {
+                                Text("Fragment").tag(PdfHTMLFormat.fragment)
+                                Text("Full Document").tag(PdfHTMLFormat.document)
+                            }
+                            Toggle("Include Default Styles", isOn: $model.includesDefaultStyles)
+                            Toggle("HTML Preview", isOn: $model.showsHTMLPreview)
+                        }
+                    }
+                    Section("Export Actions") {
+                        Button("Copy Output") { model.copyOutput() }.disabled(!model.canExport)
+                        Button("Export…") {
+                            showsChapterSettings = false
+                            export()
+                        }.disabled(!model.canExport)
+                    }
+                }
+
+                Section("Document") {
+                    NavigationLink {
+                        documentDetailsPage
+                    } label: {
+                        Label("Document Details", systemImage: "info.circle")
+                    }
+                    Picker("OCR", selection: $model.ocrMode) {
+                        Text("Auto").tag(OCROptions.auto)
+                        Text("Always").tag(OCROptions.always)
+                        Text("Never").tag(OCROptions.never)
+                    }
+                    Picker("Layout", selection: $model.layoutMode) {
+                        Text("Auto").tag(PdfLayoutMode.auto)
+                        Text("Always").tag(PdfLayoutMode.always)
+                        Text("Never").tag(PdfLayoutMode.never)
+                    }
+                    Button("Reparse Current PDF") {
+                        showsChapterSettings = false
+                        model.reparse()
+                    }
+                    .disabled(model.sourceURL == nil || model.isParsing || model.isTypedGallery)
+                    Button("Open PDF…") {
+                        showsChapterSettings = false
+                        isImporting = true
+                    }
+                    Menu("Load Sample") {
+                        ForEach(DemoSample.allCases) { sample in
+                            Button(sample.rawValue) {
+                                showsChapterSettings = false
+                                model.loadSample(sample)
+                            }
+                        }
+                    }
+                    Text("OCR and layout changes take effect on the next import or reparse.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("Chapter Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { showsChapterSettings = false }
+                }
+            }
+        }
+    }
+#endif
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -248,11 +408,15 @@ struct ContentView: View {
         if model.isParsing {
             parsingView
         } else if let book = model.book {
+#if os(macOS)
             VStack(spacing: 0) {
                 workspaceHeader(book)
                 Divider()
                 workspaceContent
             }
+#else
+            workspaceContent
+#endif
         } else {
             emptyState
         }
@@ -354,6 +518,7 @@ struct ContentView: View {
     private var sourceView: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let book = model.book, !book.pages.isEmpty {
+#if os(macOS)
                 HStack {
                     Picker("Page", selection: $model.selectedPageIndex) {
                         ForEach(book.pages, id: \.pageIndex) { page in Text("Page \(page.pageIndex + 1)").tag(page.pageIndex) }
@@ -363,9 +528,12 @@ struct ContentView: View {
                         ForEach(DemoViewModel.SourceMode.allCases) { Text($0.rawValue).tag($0) }
                     }.pickerStyle(.menu)
                 }.padding(.horizontal, 16).padding(.top, 12)
+#endif
                 if let page = model.selectedPage {
+#if os(macOS)
                     Text("Page \(page.pageIndex + 1) · selected \(page.extractionSource.rawValue) · extraction confidence \(Int(page.confidence * 100))%")
                         .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 16)
+#endif
                     switch model.sourceMode {
                     case .pdf:
                         if let url = model.sourceURL {
@@ -414,6 +582,7 @@ struct ContentView: View {
 
     private var exportView: some View {
         VStack(alignment: .leading, spacing: 12) {
+#if os(macOS)
             VStack(alignment: .leading, spacing: 10) {
                 Picker("Format", selection: $model.format) {
                     ForEach(DemoViewModel.ExportFormat.allCases) { Text($0.rawValue).tag($0) }
@@ -434,6 +603,7 @@ struct ContentView: View {
                 }
             }.padding(16)
             Divider()
+#endif
             if model.isConverting {
                 VStack(spacing: 8) { ProgressView(); Text("Converting…").foregroundStyle(.secondary) }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
