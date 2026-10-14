@@ -109,9 +109,16 @@ final class PdfDocumentRunningMatterTests: XCTestCase {
 
     func testCrowdedRepeatedNumbersAndSameRowCellsStayReadable() {
         for crowded in [true, false] {
-            let inputs = (0..<4).map { index in
-                crowded ? body(y: 0.84) + [folio(String(17 + index), y: 0.915)]
-                    : body() + [folio(String(17 + index), x: 0.2), folio(String(50 + index), x: 0.6)]
+            let inputs: [[PdfSemanticLineCandidate]] = (0..<4).map { index -> [PdfSemanticLineCandidate] in
+                if crowded {
+                    var lines = body(y: 0.84)
+                    lines.append(folio(String(17 + index), y: 0.915))
+                    return lines
+                }
+                var lines = body()
+                lines.append(folio(String(17 + index), x: 0.2))
+                lines.append(folio(String(50 + index), x: 0.6))
+                return lines
             }
             let (pages, evidence) = capture(inputs)
             let decisions = PdfDocumentRunningMatter.detect(pages, evidence: evidence)

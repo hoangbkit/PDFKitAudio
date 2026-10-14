@@ -357,7 +357,7 @@ final class PdfReadingResultFactoryTests: XCTestCase {
     private func mockParser(cleanup: PdfCleanupConfiguration) -> PdfParser {
         let texts = [outgoing, Array(repeating: outgoing[0], count: 25), incoming]
         return PdfParser(ocrConfiguration: .init(mode: .always), cleanupConfiguration: cleanup,
-            extractCoverImage: false, retainNativeText: false, layoutConfiguration: .init(mode: .disabled),
+            extractCoverImage: false, retainNativeText: false, layoutConfiguration: .init(mode: .never),
             ocrRecognizer: { page, _ in
                 let index = page.document?.index(for: page) ?? 0
                 let lines = texts[index] + [String(24 + index)]

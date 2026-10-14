@@ -4,11 +4,21 @@ import XCTest
 
 final class PdfCleanupParserTests: XCTestCase {
     func testDefaultParserAppliesDocumentCleanupWithoutMutatingNativeText() throws {
-        let specs = (0..<5).map { index in
-            TestLayoutPage(boxes: [TestLayoutTextBox("header", text: "The Great Book", x: 0.12, y: 0.03, width: 0.5, height: 0.022, fontSize: 12)]
-                + (0..<3).map { row in TestLayoutTextBox("body-\(row)", text: "BODY_\(index)_\(row) contains unique source content for this page.",
-                    x: 0.12, y: 0.30 + CGFloat(row) * 0.025, width: 0.75, height: 0.022, fontSize: 12) }
-                + [TestLayoutTextBox("number", text: String(index + 1), x: 0.48, y: 0.94, width: 0.08, height: 0.022, fontSize: 12)])
+        let specs: [TestLayoutPage] = (0..<5).map { index -> TestLayoutPage in
+            let header = TestLayoutTextBox("header", text: "The Great Book",
+                x: 0.12, y: 0.03, width: 0.5, height: 0.022, fontSize: 12)
+            let body: [TestLayoutTextBox] = (0..<3).map { row -> TestLayoutTextBox in
+                let y: CGFloat = 0.30 + CGFloat(row) * 0.025
+                return TestLayoutTextBox("body-\(row)",
+                    text: "BODY_\(index)_\(row) contains unique source content for this page.",
+                    x: 0.12, y: y, width: 0.75, height: 0.022, fontSize: 12)
+            }
+            let number = TestLayoutTextBox("number", text: String(index + 1),
+                x: 0.48, y: 0.94, width: 0.08, height: 0.022, fontSize: 12)
+            var boxes: [TestLayoutTextBox] = [header]
+            boxes.append(contentsOf: body)
+            boxes.append(number)
+            return TestLayoutPage(boxes: boxes)
         }
         let data = try TestPDFBuilder.layoutPDF(.init(name: "cleanup-margins", category: "simple", support: .supported,
             pages: specs, expectedMarkerOrder: [], notes: "Physically separated running matter"))

@@ -263,7 +263,7 @@ final class PdfReadingFlowTests: XCTestCase {
         var values: [[String]] = []
         for cleanup in [PdfCleanupConfiguration.minimal, .init()] {
             let parser = PdfParser(ocrConfiguration: .init(mode: .always), cleanupConfiguration: cleanup,
-                extractCoverImage: false, retainNativeText: false, layoutConfiguration: .init(mode: .disabled),
+                extractCoverImage: false, retainNativeText: false, layoutConfiguration: .init(mode: .never),
                 ocrRecognizer: { page, _ in
                     let index = page.document?.index(for: page) ?? 0
                     let lines = inputs[index]
