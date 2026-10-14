@@ -30,8 +30,16 @@ Read, Inspect and Export have **Chapter / Document** scope. Reading paragraphs a
 owned by their first canonical contributor, so a paragraph spanning an artificial
 section appears once in its starting section. Chapter selection and
 PDF outline navigation remain available. The outline includes nested entries.
-On iOS, Document Details expands metadata/cover/provenance/outline information;
-on macOS these appear in the sidebar. Native appearance and Dynamic Type are used.
+On iOS, the root screen is a scrollable chapter list; tap a chapter to navigate
+to its own workspace (defaulting to Read in Chapter scope), then use Back to
+choose another. View and scope selectors are compact and no cover, metadata,
+sample description or outline is pinned above chapter content. The toolbar's
+Document Details button opens a separate sheet for cover, metadata, original
+sample description, outline and canonical-text copying. Selecting an outline
+entry opens the matching chapter in Source mode at the selected page.
+Importing, reparsing or replacing a sample clears the old navigation route.
+On macOS, document details and outline remain in the sidebar, and chapter
+selection remains in the workspace. Native appearance and Dynamic Type are used.
 
 ## Import and parsing
 
