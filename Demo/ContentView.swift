@@ -117,7 +117,7 @@ struct ContentView: View {
                     .font(.caption).padding(16)
             } else {
                 Text("PDFKitAudio").font(.title2.bold()).padding(20)
-                Text("Paragraphs, source attribution and configurable exports.")
+                Text("Listening paragraphs, skip decisions and source inspection.")
                     .font(.callout).foregroundStyle(.secondary).padding(.horizontal, 20)
                 Spacer()
             }
@@ -194,39 +194,10 @@ struct ContentView: View {
     }
 
     private var reader: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 28) {
-                Text("Semantic content · all element kinds").font(.caption).foregroundStyle(.secondary)
-                if model.scopedChapters.isEmpty {
-                    ContentUnavailableView("No Semantic Chapters", systemImage: "doc.text",
-                        description: Text("Use Source to inspect available page text."))
-                }
-                ForEach(model.scopedChapters) { chapter in
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(chapter.title).font(.title3.bold())
-                        if chapter.elements.isEmpty {
-                            Text("No semantic elements owned by this section. A paragraph may continue from an earlier section; inspect Document scope.")
-                                .font(.callout).foregroundStyle(.secondary)
-                        }
-                    }
-                    ForEach(chapter.elements) { element in
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack(alignment: .firstTextBaseline) {
-                                Text(element.kind.demoTitle).font(.caption).foregroundStyle(.secondary)
-                                Spacer()
-                                Button {
-                                    inspect(element)
-                                } label: {
-                                    Label(sourceLabel(element), systemImage: "info.circle")
-                                        .font(.caption)
-                                }.buttonStyle(.borderless).accessibilityLabel("Inspect \(element.kind.demoTitle)")
-                            }
-                            DemoElementBody(element: element).textSelection(.enabled)
-                        }.frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
-            }.padding(24).frame(maxWidth: 860, alignment: .leading).frame(maxWidth: .infinity)
-        }
+        DemoReadingPreview(model: model, inspect: { item in
+            model.inspectReading(item)
+            showsInspector = true
+        }, export: exportReading)
     }
 
     private var elementList: some View {
@@ -310,7 +281,7 @@ struct ContentView: View {
         } else { highlighted = Text(page.text) }
         return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text("Canonical selected page text after layout/source selection and cleanup. Physical wraps can remain here; Read shows normalized semantic content.")
+                Text("Canonical selected page text after extraction and cleanup. Physical wraps can remain here; Read shows the listening output.")
                     .font(.caption).foregroundStyle(.secondary)
                 if let span {
                     Text("Selected UTF-16 interval [\(span.sourceRange.location), \(span.sourceRange.upperBound)) is orange.")
@@ -416,7 +387,7 @@ struct ContentView: View {
         VStack(spacing: 18) {
             Image(systemName: "doc.text.magnifyingglass").font(.system(size: 48)).foregroundStyle(.secondary)
             Text("Read the paragraph, inspect its source").font(.title2.bold()).multilineTextAlignment(.center)
-            Text("Open a PDF to compare physical page text with semantic paragraphs and configurable text, Markdown and HTML output.")
+            Text("Open a PDF to review listening paragraphs, inspect skipped content and compare everything with the original pages.")
                 .foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 480)
             Button("Use Sample PDF") { model.loadSample(.bundled) }.buttonStyle(.borderedProminent)
             HStack {
@@ -433,6 +404,13 @@ struct ContentView: View {
         return "\(pages.count) pages"
     }
     private func inspect(_ element: PdfSemanticElement) { model.inspect(element); showsInspector = true }
+    private func exportReading() {
+        guard model.canUseReading else { return }
+        exportDocument = DemoExportDocument(text: model.readingText)
+        exportType = .plainText
+        exportName = model.readingExportFilename
+        isExporting = true
+    }
     private func export() {
         guard model.canExport else { return }
         // Snapshot preview bytes/type/name before presenting the platform exporter.

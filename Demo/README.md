@@ -1,7 +1,7 @@
 # PDFKitAudio Demo
 
 A shared SwiftUI inspection app with separate macOS 15+ and iOS 26+ targets.
-It uses the local package checkout and its real public parser/semantic/conversion
+It uses the local package checkout and its real public parser/reading/semantic/conversion
 APIs. Speech scheduling remains app-owned.
 
 ## Generate and run
@@ -20,13 +20,15 @@ and the bundled `sample.pdf` remain unchanged.
 
 | View | Content |
 | --- | --- |
-| Read | Ordered semantic elements, with heading hierarchy, paragraphs, flat lists, code/table/formula text, poetry and secondary roles. Unknown structure stays visibly preserved. |
-| Inspect | Ordered element list and an inspector with full text, ID, leading boundary decision/reasons, internal continuation offsets/reasons, and every contributing source page/span. |
+| Read | Finalized listening output from `book.readingResultAsync(policy:)`. Included, Skipped, Uncertain and All filters expose retained decisions and their source pages. |
+| Inspect | Canonical semantic element list. Opening an item from Read also shows its listening disposition, classification evidence, policy reason, original semantic IDs, and every contributing source page/span. |
 | Source | Source PDF, canonical selected page text, or retained raw PDFKit text. The page selector and PDF scrolling stay synchronized. |
 | Export | Exact text, Markdown or HTML source; HTML can also render as a preview. Options apply only to this output. |
 | Audio Script | Existing chapter TTS chunks, explicitly labeled as a legacy helper. They do not define semantic paragraphs or exports. |
 
-Read, Inspect and Export have **Chapter / Document** scope. Chapter selection and
+Read, Inspect and Export have **Chapter / Document** scope. Reading paragraphs are
+owned by their first canonical contributor, so a paragraph spanning an artificial
+section appears once in its starting section. Chapter selection and
 PDF outline navigation remain available. The outline includes nested entries.
 On iOS, Document Details expands metadata/cover/provenance/outline information;
 on macOS these appear in the sidebar. Native appearance and Dynamic Type are used.
@@ -41,8 +43,39 @@ parsing; progress reports the public parser's stage/page values.
 
 **Parse Settings** selects OCR and layout Auto/Always/Never. Changes apply to the
 next import or **Reparse Current PDF**, not to existing extracted content. Export
-options and view/scope switches never reparse the PDF. Layout Never preserves the
-legacy selected-text path; its uncertain semantic representation is visible.
+options, listening preferences and view/scope switches never reparse the PDF. Layout Never preserves the
+legacy selected-text path; its uncertain semantic representation is visible. Imports
+use `PdfParserConfiguration.listening`, with minimal cleanup, so confirmed margins
+remain inspectable instead of being removed before reading decisions exist.
+
+## Listening preview
+
+**Read** defaults to Included logical blocks, ready for an app's speech splitting.
+**Skipped** exposes retained omissions; **Uncertain** exposes uncertain structure,
+which stays readable by default; **All** shows the complete anchored reading view.
+Every row shows its decision/evidence/reason and opens the same source inspector.
+A joined paragraph exposes all source pages and intervals. Skipped headers and
+footers retain independent attribution. Manual gallery labels do not become
+confirmed running matter merely because their kind is header/footer.
+
+**Listening Options** controls footnotes, captions, tables and confirmed headers/
+footers. Reset to Listening Defaults and Include All Content are available. Changes
+call the public reading API on the existing immutable book. They never reparse,
+run OCR, or synthesize audio. Including a confirmed margin prevents joining across
+it and keeps it in spoken source order; excluding a note/table/caption never
+creates a new paragraph join.
+
+**Text → Copy Included Text / Export Included Text…** uses the finalized read
+blocks for the current Chapter/Document scope, including intentional internal
+line breaks. The inspection filter does not change what is copied as speech text.
+The `.txt` exporter snapshots the current reading string and filename; actions are
+disabled while reading output updates. Generic Export remains a separate view for
+canonical semantic text/Markdown/HTML and presentation-only filters.
+
+Reading assembly runs through an actor and the cancellation-aware public factory.
+Generation/book identity checks reject obsolete option/import results. Replacing
+reading options clears stale reading selections and source interval highlights.
+The canonical Inspect tab remains independent for diagnosing original content.
 
 ## Export options
 
@@ -53,8 +86,8 @@ The Options sheet controls:
 - HTML fragment or full-document container and opt-in default styles.
 
 Defaults match the package: all kinds, no generated titles, unstyled HTML
-fragment. Read and Inspect always show the original parsed elements, independently
-of export filters. A filter does not invent classifications or mutate attribution.
+fragment. Inspect shows original parsed elements; Read shows the listening result.
+Both remain independent of generic export filters. A filter does not invent classifications or mutate attribution.
 
 Conversion runs on a serial actor away from the UI thread, with debounced control
 changes and generation checks. Expensive conversions finish their current render
@@ -82,6 +115,7 @@ model dependencies or extra package OCR are introduced.
 | --- | --- |
 | Wide Chapter Heading | A nearly full-width chapter title above original prose; compare heading classification and flowing body text with Source. |
 | Wraps & Paragraphs | Physical wraps, genuine spacing/indent boundaries, and inline emphasized words within a paragraph. |
+| Paragraphs & Page Numbers | A two-page passage interrupted by labeled folios. Inspect the joined paragraph and independent omissions, then include margins and compare spoken order. |
 | Across Two Pages | Prose near a page bottom and the next page top; inspect the actual join or abstention and contributing spans. |
 | Two Columns | Accepted column order and supported continuity. Try Layout Always and inspect reasons. |
 | Lists & Uncertain Content | List, code-like, table-like and sparse content that may remain preserved. |
@@ -115,16 +149,21 @@ zero-length output intervals can represent removed characters.
 ## Demo checks
 
 Both generated schemes include a hosted unit-test target using `Tests/DemoTests.swift`.
-Use Product → Test in Xcode for the chosen macOS or iOS scheme. The eleven cases
+Use Product → Test in Xcode for the chosen macOS or iOS scheme. The original eleven cases
 cover native fixture usability/page counts, manual-gallery provenance, exact
 public converter parity, rapid option replacement, empty filters, document scope,
 import cancellation/replacement, inspector attribution, queued PDF scroll races
-and native/Vision parser-to-export parity. Each preview owns its source access
+and native/Vision parser-to-export parity. Pass 7 adds eight reading-integration
+cases covering public API parity, filters, rapid policy changes, margin inclusion
+order, joined/skipped source navigation, replacement races, artificial section
+ownership and independence from generic export options. These tests are written
+but Apple execution is pending. Each preview owns its source access
 lease independently of a replaced import. Existing manual CI
 build workflows remain unchanged and are not dispatched automatically.
 
 Before considering the demo validated, run it on macOS and iPhone/iPad and check
-import/cancel/reparse, chapter/outline selection, all contributing page buttons,
+import/cancel/reparse, listening toggles and filters, chapter/outline selection,
+reading copy/export, all contributing page buttons,
 PDF/page-text synchronization, options, exact copy/export and HTML preview. This
 Linux editing environment cannot compile, run or visually inspect Apple UI; those
 checks remain pending release validation. See [the pass-6 review](../docs/SEMANTIC_REVIEW.md)

@@ -216,7 +216,7 @@ Parsed output models are immutable and Sendable. Generated page, TOC, chapter, a
 
 `PdfChapter.htmlPreview` remains an escaped, immutable convenience representation derived during chapter construction. Canonical selected text and page provenance remain the source of truth.
 
-### Listening output contracts and evidence (issue #12, passes 1–6)
+### Listening output contracts and evidence (issue #12, passes 1–7)
 
 `PdfReadingResult` and related typed values define logical reading blocks and
 inspectable omission decisions, independently of semantic type and app-owned
@@ -247,6 +247,11 @@ Use `PdfReadingPolicy.includeAll` or customize optional content without reparsin
 Including a margin prevents joins across it; filtering arbitrary content never
 creates a new join. The listening parser preset retains margins for inspection;
 text already removed by legacy cleanup cannot appear in `omissions`.
+
+The shared macOS/iOS demo now uses this API in Read, with included/skipped/uncertain
+inspection, listening options, source navigation, and reading text copy/export.
+Choose **Paragraphs & Page Numbers** to inspect body flow across retained margins.
+See [the demo guide](Demo/README.md) and [consumer adoption examples](docs/LISTENING_OUTPUT.md).
 
 ### Typed semantic output (issue #9, passes 1–6)
 
@@ -404,8 +409,8 @@ Or build and launch it:
 make example-run
 ```
 
-The demo bundles `Demo/sample.pdf` and supports user-selected PDFs, rich semantic
-rendering, ordered element/source inspection, and exact configurable
+The demo bundles `Demo/sample.pdf` and supports user-selected PDFs, listening
+previews and policy choices, rich semantic rendering, ordered element/source inspection, and exact configurable
 text/Markdown/HTML previews with copy/export. Source PDF, selected page text and
 raw native text are separate views. Samples also include small original PDFs for
 wraps, paragraphs, inline emphasis, page/column transitions, uncertain structures

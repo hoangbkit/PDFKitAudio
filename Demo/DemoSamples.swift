@@ -9,6 +9,7 @@ enum DemoSample: String, CaseIterable, Identifiable {
     case chapterOpening = "Wide Chapter Heading"
     case contextualParagraphs = "Short & Uncertain Paragraphs"
     case pages = "Across Two Pages"
+    case readingMargins = "Paragraphs & Page Numbers"
     case columns = "Two Columns"
     case structures = "Lists & Uncertain Content"
     case sections = "Pages 25–26"
@@ -21,6 +22,7 @@ enum DemoSample: String, CaseIterable, Identifiable {
         case .chapterOpening: return "Original wide chapter title above ordinary prose. Compare Source with Read: the title should be a heading and the physical body wraps should form one paragraph."
         case .contextualParagraphs: return "A two-line introduction uses body spacing from the following page. Middle-page prose stays readable beside uncertain content; inspect boundaries separately from content type."
         case .pages: return "Original two-page PDF with prose near the first page bottom and the next page top. Inspect whether the parser supports the join, and all contributing pages."
+        case .readingMargins: return "Body prose interrupted by labeled page numbers. Compare Included and Skipped, inspect the contributing pages, then include headers and footers to see the reading order change."
         case .columns: return "Original two-column PDF. Try Layout Always and inspect accepted order and continuation reasons; a column transition is not automatically a supported join."
         case .structures: return "Original PDF with a list, code-like lines and a small text table. Uncertain content should remain visible; these examples do not imply confident role detection."
         case .sections: return "Optional 27-page fixture. Inspect the pages 25–26 boundary between synthetic navigation sections for missing, duplicated or split content."
@@ -99,6 +101,17 @@ enum DemoSamples {
                 body(["to work correctly while preserving sentence continuity.",
                       "The following line still belongs to this paragraph.",
                       "All contributing source ranges remain available."], top: 80, x: 110)
+            ]
+        case .readingMargins:
+            return [
+                body(["Larger documents require careful reading order.",
+                      "Every physical line preserves the source wording.",
+                      "This ordinary prose explains why the program should continue"], top: 592, x: 48)
+                    + [Line(text: "Page 24", x: 290, top: 752)],
+                [Line(text: "Page 25", x: 290, top: 24)]
+                    + body(["to work correctly while preserving sentence continuity.",
+                            "The following line still belongs to this paragraph.",
+                            "All contributing source ranges remain available."], top: 80, x: 110)
             ]
         case .columns:
             let left = ["The left column establishes a body profile.", "Its lines follow a regular physical rhythm.",

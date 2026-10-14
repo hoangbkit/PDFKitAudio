@@ -16,6 +16,7 @@ final class DemoViewModel: ObservableObject {
         didSet {
             guard selectedChapterID != oldValue else { return }
             selectedElementID = nil
+            selectedReadingItem = nil
             selectedSpan = nil
             selectedPageIndex = selectedChapter?.elements.first?.sourcePageIndexes.first
                 ?? selectedChapter?.pageRange.lowerBound ?? 0
@@ -26,6 +27,14 @@ final class DemoViewModel: ObservableObject {
     @Published var selectedElementID: String?
     @Published var selectedPageIndex = 0
     @Published var selectedSpan: PdfSourceSpan?
+    @Published private(set) var selectedReadingItem: PdfReadingItem?
+    @Published private(set) var readingResult: PdfReadingResult?
+    @Published private(set) var isPreparingReading = false
+    @Published private(set) var readingErrorMessage: String?
+    @Published var readingPolicy: PdfReadingPolicy = .listening {
+        didSet { if readingPolicy != oldValue { scheduleReading() } }
+    }
+    @Published var readingFilter: ReadingFilter = .included
     @Published private(set) var isParsing = false
     @Published private(set) var progress: PdfParseProgress?
     @Published var errorMessage: String?
@@ -49,6 +58,9 @@ final class DemoViewModel: ObservableObject {
     @Published private(set) var legacyChunks: [String] = []
     @Published private(set) var isPreparingLegacy = false
 
+    private var readingTask: Task<Void, Never>?
+    private var readingGeneration = UUID()
+    private var readingChapterOwners: [String: String] = [:]
     private var loadTask: Task<Void, Never>?
     private var conversionTask: Task<Void, Never>?
     private var noticeTask: Task<Void, Never>?
@@ -59,6 +71,10 @@ final class DemoViewModel: ObservableObject {
     private var sourceAccess: DemoSourceAccess?
     private let converter = DemoConversionWorker()
 
+    enum ReadingFilter: String, CaseIterable, Identifiable {
+        case included = "Included", skipped = "Skipped", uncertain = "Uncertain", all = "All"
+        var id: String { rawValue }
+    }
     enum ViewMode: String, CaseIterable, Identifiable {
         case read = "Read", inspect = "Inspect", source = "Source", export = "Export", legacy = "Audio Script"
         var id: String { rawValue }
@@ -88,6 +104,7 @@ final class DemoViewModel: ObservableObject {
         return book?.chapters.first { $0.id == selectedChapterID }
     }
     var selectedElement: PdfSemanticElement? {
+        if let selectedReadingItem { return selectedReadingItem.element }
         guard let selectedElementID else { return nil }
         return scopedChapters.lazy.flatMap(\.elements).first { $0.id == selectedElementID }
     }
@@ -95,6 +112,33 @@ final class DemoViewModel: ObservableObject {
     var scopedChapters: [PdfChapter] {
         if scope == .document { return book?.chapters ?? [] }
         return selectedChapter.map { [$0] } ?? []
+    }
+    var scopedReadingItems: [PdfReadingItem] {
+        let items = readingResult?.items ?? []
+        guard scope == .chapter else { return items }
+        guard let chapterID = selectedChapter?.id else { return [] }
+        // A spanning paragraph belongs to its first canonical contributor's
+        // chapter, even beyond an artificial section's navigation page range.
+        return items.filter { readingChapterOwners[$0.element.id] == chapterID }
+    }
+    var visibleReadingItems: [PdfReadingItem] {
+        scopedReadingItems.filter { item in
+            switch readingFilter {
+            case .included: return item.decision.disposition == .read
+            case .skipped: return item.decision.disposition == .skip
+            case .uncertain: return item.decision.evidence == .uncertainContent
+            case .all: return true
+            }
+        }
+    }
+    var readingText: String {
+        PdfReadingResult(title: title, items: scopedReadingItems).toPlainText()
+    }
+    var canUseReading: Bool { book != nil && readingResult != nil && !isParsing && !isPreparingReading }
+    var readingExportFilename: String {
+        let name = scope == .chapter ? selectedChapter?.title ?? title : title
+        let safe = name.components(separatedBy: CharacterSet(charactersIn: "/\\:\n\r")).joined(separator: "-")
+        return String(safe.prefix(100)) + "-reading.txt"
     }
     var title: String {
         book?.metadata.title ?? sourceURL?.deletingPathExtension().lastPathComponent ?? "PDFKitAudio"
@@ -148,6 +192,7 @@ final class DemoViewModel: ObservableObject {
                 sourceURL = nil
                 book = try DemoSamples.typedGallery()
                 selectedElementID = nil
+                selectedReadingItem = nil
                 selectedSpan = nil
                 legacyChunks = []
                 isTypedGallery = true
@@ -156,6 +201,7 @@ final class DemoViewModel: ObservableObject {
                 viewMode = .read
                 errorMessage = nil
                 scheduleConversion()
+                scheduleReading()
             } else {
                 let url = try DemoSamples.url(for: sample)
                 load(url: url, description: sample.description)
@@ -168,12 +214,17 @@ final class DemoViewModel: ObservableObject {
         let access = DemoSourceAccess(url: url)
         sourceAccess = access
         let generation = UUID()
-        let configuration = PdfParserConfiguration(ocr: .init(mode: ocrMode), layout: .init(mode: layoutMode))
+        var configuration = PdfParserConfiguration.listening
+        configuration.ocr.mode = ocrMode
+        configuration.layout.mode = layoutMode
+        let parserConfiguration = configuration
         loadGeneration = generation
         sourceURL = url
         isTypedGallery = false
         exampleDescription = description
+        resetReading()
         book = nil
+        selectedReadingItem = nil
         selectedChapterID = nil
         selectedElementID = nil
         selectedSpan = nil
@@ -188,7 +239,7 @@ final class DemoViewModel: ObservableObject {
             // an import must not revoke access underneath the previous parser.
             defer { withExtendedLifetime(access) {} }
             do {
-                let result = try await PdfParser(configuration: configuration).parse(at: url, progress: { [weak self] update in
+                let result = try await PdfParser(configuration: parserConfiguration).parse(at: url, progress: { [weak self] update in
                     Task { @MainActor [weak self] in
                         guard let self, self.loadGeneration == generation, self.isParsing else { return }
                         self.progress = update
@@ -200,6 +251,7 @@ final class DemoViewModel: ObservableObject {
                 self.selectedChapterID = result.chapters.first?.id
                 self.isParsing = false
                 self.scheduleConversion()
+                self.scheduleReading()
                 self.scheduleLegacyPreview()
             } catch is CancellationError {
                 guard let self, self.loadGeneration == generation else { return }
@@ -237,10 +289,25 @@ final class DemoViewModel: ObservableObject {
     }
 
     func inspect(_ element: PdfSemanticElement) {
+        selectedReadingItem = nil
         selectedElementID = element.id
         if let page = element.sourcePageIndexes.first { selectedPageIndex = page }
         selectedSpan = nil
     }
+
+    func inspectReading(_ item: PdfReadingItem) {
+        selectedReadingItem = item
+        selectedElementID = item.element.id
+        if let page = item.element.sourcePageIndexes.first { selectedPageIndex = page }
+        selectedSpan = nil
+    }
+
+    func copyReadingText() {
+        guard canUseReading else { return }
+        copy(readingText)
+    }
+
+    func refreshReading() { scheduleReading() }
 
     func showSource(pageIndex: Int, span: PdfSourceSpan? = nil) {
         selectedPageIndex = pageIndex
@@ -275,6 +342,60 @@ final class DemoViewModel: ObservableObject {
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             guard !Task.isCancelled else { return }
             self?.copyNotice = nil
+        }
+    }
+
+    private func resetReading() {
+        readingGeneration = UUID()
+        readingTask?.cancel()
+        readingTask = nil
+        readingResult = nil
+        readingChapterOwners = [:]
+        readingErrorMessage = nil
+        isPreparingReading = false
+        if selectedReadingItem != nil {
+            selectedReadingItem = nil
+            selectedElementID = nil
+            selectedSpan = nil
+        }
+    }
+
+    private func scheduleReading() {
+        resetReading()
+        guard let book else { return }
+        let generation = readingGeneration
+        let bookIdentity = ObjectIdentifier(book)
+        let policy = readingPolicy
+        let converter = converter
+        isPreparingReading = true
+        readingTask = Task { [weak self] in
+            do {
+                try await Task.sleep(nanoseconds: 100_000_000)
+                let result = try await converter.readingResult(book, policy: policy)
+                try Task.checkCancellation()
+                guard let self, self.readingGeneration == generation,
+                      self.book.map({ ObjectIdentifier($0) }) == bookIdentity else { return }
+                var canonicalOwners: [String: String] = [:]
+                for chapter in book.chapters {
+                    for element in chapter.elements { canonicalOwners[element.id] = chapter.id }
+                }
+                var owners: [String: String] = [:]
+                for item in result.items {
+                    if let first = item.sourceElementIDs.first, let owner = canonicalOwners[first] {
+                        owners[item.element.id] = owner
+                    }
+                }
+                self.readingChapterOwners = owners
+                self.readingResult = result
+                self.isPreparingReading = false
+            } catch is CancellationError {
+                // The newest reading request owns the displayed state.
+            } catch {
+                guard let self, self.readingGeneration == generation,
+                      self.book.map({ ObjectIdentifier($0) }) == bookIdentity else { return }
+                self.readingErrorMessage = error.localizedDescription
+                self.isPreparingReading = false
+            }
         }
     }
 
@@ -336,6 +457,7 @@ final class DemoViewModel: ObservableObject {
 
     deinit {
         loadTask?.cancel()
+        readingTask?.cancel()
         conversionTask?.cancel()
         noticeTask?.cancel()
         legacyTask?.cancel()
@@ -345,6 +467,9 @@ final class DemoViewModel: ObservableObject {
 /// A serial non-main executor; obsolete queued jobs check cancellation before
 /// rendering. Conversion reads immutable public values and never reparses PDFs.
 private actor DemoConversionWorker {
+    func readingResult(_ book: PdfBook, policy: PdfReadingPolicy) async throws -> PdfReadingResult {
+        try await book.readingResultAsync(policy: policy)
+    }
     func legacyChunks(_ chapter: PdfChapter) throws -> [String] {
         try Task.checkCancellation()
         let result = chapter.ttsChunks()

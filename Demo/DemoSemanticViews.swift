@@ -100,6 +100,8 @@ struct DemoElementInspector: View {
                 if let element = model.selectedElement {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 24) {
+                            if let item = model.selectedReadingItem { readingDetails(item) }
+                            if !element.sourcePageIndexes.isEmpty { sourcePageButtons(element) }
                             DemoElementBody(element: element).textSelection(.enabled)
                             boundaryDetails(element)
                             continuationDetails(element)
@@ -128,6 +130,20 @@ struct DemoElementInspector: View {
 #if os(macOS)
         .frame(minWidth: 520, idealWidth: 680, minHeight: 500, idealHeight: 700)
 #endif
+    }
+
+    private func readingDetails(_ item: PdfReadingItem) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Listening decision").font(.headline)
+            Text(item.decision.disposition == .read ? "Included" : "Skipped").font(.subheadline.bold())
+            Text(item.decision.evidence.demoTitle)
+            Text(item.decision.reason.demoTitle).font(.callout).foregroundStyle(.secondary)
+            DisclosureGroup("Original semantic elements (\(item.sourceElementIDs.count))") {
+                ForEach(item.sourceElementIDs, id: \.self) { id in
+                    Text(id).font(.caption.monospaced()).textSelection(.enabled)
+                }
+            }.padding(.top, 6)
+        }
     }
 
     private func boundaryDetails(_ element: PdfSemanticElement) -> some View {
@@ -163,6 +179,19 @@ struct DemoElementInspector: View {
             .font(.callout).foregroundStyle(.secondary)
     }
 
+    private func sourcePageButtons(_ element: PdfSemanticElement) -> some View {
+        ScrollView(.horizontal) {
+            HStack {
+                ForEach(element.sourcePageIndexes, id: \.self) { page in
+                    Button("Page \(page + 1)") {
+                        model.showSource(pageIndex: page)
+                        onShowSource()
+                    }.buttonStyle(.bordered)
+                }
+            }
+        }
+    }
+
     private func sourceDetails(_ element: PdfSemanticElement) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Contributing source pages").font(.headline)
@@ -170,16 +199,7 @@ struct DemoElementInspector: View {
                 Text("No source attribution supplied. This element cannot navigate to a PDF page.")
                     .foregroundStyle(.secondary)
             } else {
-                ScrollView(.horizontal) {
-                    HStack {
-                        ForEach(element.sourcePageIndexes, id: \.self) { page in
-                            Button("Page \(page + 1)") {
-                                model.showSource(pageIndex: page)
-                                onShowSource()
-                            }.buttonStyle(.bordered)
-                        }
-                    }
-                }
+                sourcePageButtons(element)
             }
             if let url = model.sourceURL, !element.sourcePageIndexes.isEmpty {
                 Text("Source PDF · Page \(model.selectedPageIndex + 1)").font(.caption).foregroundStyle(.secondary)

@@ -207,6 +207,8 @@ preset, configurable omissions, and finalized plain text. Public source IDs poin
 into `book.semanticDocument`. The semantic-document factory applies policy only;
 serialized/manual header labels do not restore private parser confirmation.
 See `LISTENING_OUTPUT.md` for migration, cancellation, and cleanup limitations.
+Issue #12 pass 7 uses this result in the demo Read view, with skipped/uncertain
+inspection, listening options, source navigation, and finalized reading text copy/export.
 
 On the native/OCR source-order fallback path, body-context reliability is checked
 again after excluding pagination candidates or after cleanup removes them. The

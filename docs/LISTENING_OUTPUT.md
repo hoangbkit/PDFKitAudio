@@ -1,4 +1,4 @@
-# Listening output: contracts and evidence (passes 1–6)
+# Listening output: contracts and evidence (passes 1–7)
 
 Tracking: [issue #12](https://github.com/hoangbkit/PDFKitAudio/issues/12).
 Baseline: `6f386ba` (master). Pass 1 adds value models, executable desired
@@ -7,8 +7,9 @@ recovery and public fallback diagnostics. Pass 3 shares document decisions
 between cleanup and retained semantics. Pass 4 reconciles provisional elements
 against those frozen decisions. Pass 5 builds an internal derived body flow across
 confirmed running matter. Pass 6 exposes the listening preset, typed reading
-factory, policy controls, and finalized plain-text rendering. Demo adoption remains
-pass 7; Apple runtime/corpus/resource validation remains pass 8.
+factory, policy controls, and finalized plain-text rendering. Pass 7 wires the shared
+macOS/iOS demo to that reading API. Apple runtime/corpus/resource validation remains
+pass 8.
 
 ## Product contract
 
@@ -361,6 +362,67 @@ translation/accounting, policy changes and spoken order, manual/serialized input
 legacy cleanup, Unicode, chapter grouping, sync/async parity, cancellation, and
 native/mocked-OCR parser integration. Execution on Apple platforms is pending.
 
+## Pass 7: demo and consumer integration
+
+The shared demo's **Read** view consumes `book.readingResultAsync(policy:)` and
+renders logical reading items, using Included/Skipped/Uncertain/All inspection
+filters. Listening Options changes footnote/caption/table/running-matter inclusion
+on the current book, with no extraction, OCR or synthesis. Reading tasks run away
+from the UI actor; generation and book identity checks prevent obsolete output.
+Actions and inspector selections are cleared while a new reading result is pending.
+
+Every reading row exposes disposition, evidence and policy reason. Its inspector
+shows original semantic references, boundary/continuation metadata, every source
+page, and each cleaned-page/output interval. Source navigation works for joined
+paragraphs and skipped content. A paragraph belongs to the chapter of its first
+canonical contributor, including artificial section crossings; actual chapter
+barriers remain enforced by the package. Canonical Inspect and generic Export
+remain available for comparison. Reading copy/export uses the finalized included
+blocks for the current scope, independently of the inspection filter.
+
+Imports now use the listening parser preset so margins remain inspectable. The
+new original **Paragraphs & Page Numbers** sample demonstrates retained folios;
+include the margins to inspect spoken-order changes. The manually authored Typed
+Content Gallery continues to demonstrate optional types and uncertain structure,
+without fabricating PDF pages or running-matter proof.
+
+Eight new demo tests cover public API parity, decision filters, rapid policy
+replacement, retained-margin inclusion order, joined/skipped source navigation,
+import replacement, artificial-section ownership, and generic-export independence.
+macOS/iPhone/iPad execution and visual verification remain pending pass 8.
+See [the demo guide](../Demo/README.md) for its workspace and Apple test schemes.
+
+### Spokio and ReadAloud adoption
+
+Both apps can use the same package flow. Parse once, retain the book while changing
+preferences, and pass each finalized included element's text to the app's existing
+speech segmentation. Keep the item's source pages/spans for navigation and the
+omissions for a user-visible explanation. No app-side PDF string cleanup is needed.
+
+```swift
+var parserConfiguration = PdfParserConfiguration.listening
+parserConfiguration.extractCoverImage = false // Optional for an import-only screen.
+let book = try await PdfParser(configuration: parserConfiguration).parseAsync(at: pdfURL)
+
+var policy = PdfReadingPolicy.listening
+policy.includesFootnotes = false
+let reading = try await book.readingResultAsync(policy: policy)
+let speechBlocks = reading.blocks.map(\.element) // Text, kind, boundaries and spans.
+let skippedItems = reading.omissions             // Evidence and policy reasons.
+
+// Use each speechBlocks[i].text with the app's own TTS splitter/scheduler.
+// Navigate using sourcePageIndexes or sourceSpans; do not split at page groups.
+// Plain text is already derived from these same finalized blocks:
+let speechText = reading.toPlainText()
+```
+
+For migration, replace generic export filtering or canonical `allPlainText()` as
+speech input with the reading result. Those legacy methods keep their previous
+contracts, and merely filtering a footer never retries paragraph assembly. Preserve
+uncertain/preserved blocks and intentional code/poetry lines. Retained omissions
+are inspectable; cleanup-removed text cannot be recovered from their cleaned spans.
+Changing the Spokio/ReadAloud repositories remains separate adoption work.
+
 ## Baseline and desired outcomes
 
 `PdfListeningBaselineTests` generates original fixtures in code. No external
@@ -435,7 +497,8 @@ Pass 2 passed Swift grammar parsing for all 12 changed/new Swift files and
 `git diff --check`. Pass 3 passed the same checks across 11 changed/new Swift
 files. Pass 4 passed those checks for five changed/new Swift files. Pass 5 passed
 them for 11 changed/new Swift files, including the demo boundary-reason label.
-Pass 6 passed those checks for 13 changed/new Swift files.
+Pass 6 passed those checks for 13 changed/new Swift files. Pass 7 passed them for
+six changed/new Swift files in the shared demo, including its hosted tests.
 Grammar parsing is not Swift compilation or type checking.
 
 Apple execution is pending for this pass. The source-level findings above are
