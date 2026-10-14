@@ -126,10 +126,13 @@ storage. Updating those consuming apps is separate from the package release.
 - Page-number and running-matter detection depends on corroboration; isolated,
   short, or atypical documents may keep numbers readable rather than
   incorrectly omitting meaningful text.
-- Font metadata conversion, deeply nested outlines, and repeated very-long
-  paragraph joins have **unresolved crash/resource risks** documented in
-  [issue #14](https://github.com/hoangbkit/PDFKitAudio/issues/14).
-  These are source-review risks, **not** demonstrated crashes on ordinary PDFs.
+- The unsafe font-size-to-`Int` conversion identified in
+  [issue #14](https://github.com/hoangbkit/PDFKitAudio/issues/14)
+  is guarded against nonfinite, nonpositive, and unrepresentable metadata,
+  with dedicated fingerprint-builder regression tests. Deeply nested outlines
+  and repeated very-long paragraph joins retain **unresolved stack/resource
+  risks**. These are source-review findings, **not** demonstrated crashes on
+  ordinary PDFs.
 - CI exercises the package and demo on Apple toolchains, but green unit tests
   do not establish accuracy or performance across arbitrary real-world PDFs.
   Real-document, device, OCR-recognition, and long-book memory/time validation
