@@ -31,8 +31,10 @@ struct DemoReadingPreview: View {
 
     var body: some View {
         VStack(spacing: 0) {
+#if os(macOS)
             controls.padding(16)
             Divider()
+#endif
             if model.isPreparingReading {
                 ProgressView("Preparing listening output…").frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let error = model.readingErrorMessage {
