@@ -181,14 +181,17 @@ enum PdfChapterBuilder {
 
     /// The same real navigation boundaries used by canonical chapter assembly.
     /// Artificial page chunks deliberately contribute no barriers.
-    static func bodyFlowBarriers(toc: [PdfTOCItem], pages: [PdfPageContent]) -> Set<Int> {
+    static func bodyFlowBarriers(toc: [PdfTOCItem], pages: [PdfPageContent],
+                                 checkpoint: () throws -> Void = {}) rethrows -> Set<Int> {
+        try checkpoint()
         guard let first = pages.map(\.pageIndex).min(), let last = pages.map(\.pageIndex).max() else { return [] }
         let boundaries = selectAudiobookBoundaries(toc: toc, validPageRange: first...last)
         if !boundaries.isEmpty { return Set(boundaries.map(\.pageIndex)) }
-        return Set(heuristicStarts(pages: pages).map(\.pageIndex))
+        return try Set(heuristicStarts(pages: pages, checkpoint: checkpoint).map(\.pageIndex))
     }
 
-    private static func heuristicStarts(pages: [PdfPageContent]) -> [(pageIndex: Int, title: String)] {
+    private static func heuristicStarts(pages: [PdfPageContent],
+                                        checkpoint: () throws -> Void = {}) rethrows -> [(pageIndex: Int, title: String)] {
         var chapterStarts: [(pageIndex: Int, title: String)] = []
         let headingRegex = try? NSRegularExpression(
             pattern: "^(?:(?:Chapter|Part|Book)\\s+(?:\\d+|[IVXLCDM]+)\\b.*|Prologue\\b.*|Epilogue\\b.*)$",
@@ -196,6 +199,7 @@ enum PdfChapterBuilder {
         )
 
         for page in pages where !page.text.isEmpty {
+            try checkpoint()
             let runningSpans = page.elements.filter { page.bodyFlow.runningMatterIDs.contains($0.id) }
                 .flatMap(\.sourceSpans).filter { $0.pageIndex == page.pageIndex }
             let candidates: [String]

@@ -6,7 +6,7 @@ import Foundation
 enum PdfReadingFlowBuilder {
     struct Entry: Sendable {
         var element: PdfSemanticElement
-        /// Page-local semantic lineage; the public reading factory will map
+        /// Page-local semantic lineage; the public reading factory maps
         /// these contributors to its input document's chapter element IDs.
         var sourceElementIDs: [String]
         let startPageIndex: Int
@@ -20,6 +20,7 @@ enum PdfReadingFlowBuilder {
     }
 
     static func entries(from pages: [PdfPageContent], chapterStarts: Set<Int> = [],
+                        crossesRunningMatter: (PdfSemanticElement, PdfReadingEvidence) -> Bool = { _, _ in true },
                         checkpoint: () throws -> Void = {}) rethrows -> [Entry] {
         var output: [Entry] = []
         var previous: Previous?
@@ -29,7 +30,8 @@ enum PdfReadingFlowBuilder {
             for element in page.elements {
                 try checkpoint()
                 let running = isRunning(element, on: page)
-                if running {
+                if running && crossesRunningMatter(element,
+                    page.bodyFlow.runningMatterEvidence[element.id] ?? .confirmedRunningMatter) {
                     output.append(.init(element: element, sourceElementIDs: [element.id],
                         startPageIndex: page.pageIndex, isConfirmedRunningMatter: true))
                     continue
@@ -69,7 +71,7 @@ enum PdfReadingFlowBuilder {
                         leadingBoundary: boundary, continuations: element.continuations)) ?? element
                 } else { value = element }
                 output.append(.init(element: value, sourceElementIDs: [element.id],
-                    startPageIndex: page.pageIndex, isConfirmedRunningMatter: false))
+                    startPageIndex: page.pageIndex, isConfirmedRunningMatter: running))
                 previous = .init(page: page, element: element, outputIndex: output.count - 1)
             }
         }

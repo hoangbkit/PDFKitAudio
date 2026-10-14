@@ -38,6 +38,7 @@ struct PdfSemanticBodyFlow: Sendable {
         let discretionaryHyphen: Bool
     }
     var runningMatterIDs: Set<String> = []
+    var runningMatterEvidence: [String: PdfReadingEvidence] = [:]
     var first: PdfSemanticProseEdge?
     var last: PdfSemanticProseEdge?
     var connections: [String: Connection] = [:]

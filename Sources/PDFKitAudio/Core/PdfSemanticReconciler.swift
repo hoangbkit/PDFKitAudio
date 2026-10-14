@@ -16,7 +16,8 @@ enum PdfSemanticReconciler {
 
     static func reconcile(page: PdfPageContent, provisional: PdfSemanticPageResult,
                           evidence: PdfSemanticPageEvidence?,
-                          confirmed: [Int: PdfSemanticPagination.Side]) -> PdfSemanticPageResult {
+                          confirmed: [Int: PdfSemanticPagination.Side],
+                          confirmedEvidence: [Int: PdfReadingEvidence] = [:]) -> PdfSemanticPageResult {
         guard !confirmed.isEmpty else { return provisional }
         var diagnostics = provisional.diagnostics
         var reported = Set(diagnostics)
@@ -71,6 +72,7 @@ enum PdfSemanticReconciler {
         }
         var output: [PdfSemanticElement] = []
         var acceptedIndexes: Set<Int> = []
+        var acceptedEvidence: [Int: PdfReadingEvidence] = [:]
         for (index, element) in provisional.elements.enumerated() {
             let relevant = byElement[index].sorted()
             let usable = relevant.filter { !invalid.contains($0) }
@@ -109,7 +111,16 @@ enum PdfSemanticReconciler {
                 guard replacements.map(\.text).joined() == element.text else { throw PdfSemanticError.invalidTextRange }
                 let base = output.count
                 output.append(contentsOf: replacements)
-                for (offset, piece) in pieces.enumerated() where piece.side != nil { acceptedIndexes.insert(base + offset) }
+                var nextTarget = 0
+                for (offset, piece) in pieces.enumerated() where piece.side != nil {
+                    acceptedIndexes.insert(base + offset)
+                    // Validated spans are monotonic in source and output, so
+                    // partition retains the sorted target order even when it
+                    // attaches surrounding whitespace. No text search is needed.
+                    acceptedEvidence[base + offset] = confirmedEvidence[targets[accepted[nextTarget]].lineIndex]
+                        ?? .confirmedRunningMatter
+                    nextTarget += 1
+                }
                 for target in accepted {
                     report(.reconciliationConfirmedRunningMatter, targets[target].range)
                     if replacements.count > 1 { report(.reconciliationSplit, targets[target].range) }
@@ -142,6 +153,9 @@ enum PdfSemanticReconciler {
         }
         var result = PdfSemanticPageResult(elements: finalized, edges: edges, diagnostics: diagnostics)
         result.bodyFlow.runningMatterIDs = Set(acceptedIndexes.map { finalized[$0].id })
+        for index in acceptedIndexes {
+            result.bodyFlow.runningMatterEvidence[finalized[index].id] = acceptedEvidence[index] ?? .confirmedRunningMatter
+        }
         return result
     }
 

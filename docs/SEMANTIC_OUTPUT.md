@@ -201,8 +201,12 @@ parser-confirmed running matter using retained scalar body-edge facts and accept
 same-page connections, without changing canonical page elements or generic export
 filtering. Actual TOC/heuristic chapter boundaries block joins; artificial sections
 do not. Confirmed running headers are excluded from heuristic chapter detection so
-repeated chapter titles no longer create false chapter starts. Public reading policy
-and the factory remain pass 6; see `LISTENING_OUTPUT.md`.
+repeated chapter titles no longer create false chapter starts. Issue #12 pass 6
+exposes `book.readingResult(policy:)` / `readingResultAsync(policy:)`, the listening
+preset, configurable omissions, and finalized plain text. Public source IDs point
+into `book.semanticDocument`. The semantic-document factory applies policy only;
+serialized/manual header labels do not restore private parser confirmation.
+See `LISTENING_OUTPUT.md` for migration, cancellation, and cleanup limitations.
 
 On the native/OCR source-order fallback path, body-context reliability is checked
 again after excluding pagination candidates or after cleanup removes them. The

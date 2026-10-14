@@ -299,6 +299,8 @@ public final class PdfParser: Sendable {
         let tableOfContents = PdfTOCParser.parse(document: document)
         try control.checkpoint()
         let chapters = PdfChapterBuilder.build(toc: tableOfContents, pages: pages)
+        let readingSource = try PdfReadingSource.make(pages: pages, chapters: chapters, toc: tableOfContents,
+            checkpoint: { try control.checkpoint() })
 
         let metadata = PdfMetadata(
             title: title,
@@ -325,7 +327,8 @@ public final class PdfParser: Sendable {
             chapters: chapters,
             toc: tableOfContents,
             cover: coverData,
-            fileURL: fileURL
+            fileURL: fileURL,
+            readingSource: readingSource
         )
 
         control.report(stage: .finished, completedPages: pageCount, totalPages: pageCount)

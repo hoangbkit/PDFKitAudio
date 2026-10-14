@@ -1,4 +1,4 @@
-# Listening output: contracts and evidence (passes 1–5)
+# Listening output: contracts and evidence (passes 1–6)
 
 Tracking: [issue #12](https://github.com/hoangbkit/PDFKitAudio/issues/12).
 Baseline: `6f386ba` (master). Pass 1 adds value models, executable desired
@@ -6,9 +6,9 @@ outcomes, and compatibility tests. Pass 2 adds conservative partial evidence
 recovery and public fallback diagnostics. Pass 3 shares document decisions
 between cleanup and retained semantics. Pass 4 reconciles provisional elements
 against those frozen decisions. Pass 5 builds an internal derived body flow across
-confirmed running matter. **There is no public listening preset or parser-to-reading
-factory yet.** Policy evaluation and public access belong to pass 6; demo adoption
-belongs to pass 7.
+confirmed running matter. Pass 6 exposes the listening preset, typed reading
+factory, policy controls, and finalized plain-text rendering. Demo adoption remains
+pass 7; Apple runtime/corpus/resource validation remains pass 8.
 
 ## Product contract
 
@@ -17,12 +17,12 @@ decisions. The package owns PDF interpretation. Apps own speech segmentation,
 synthesis, playback, queues, and user preferences. No reading block represents
 a model token limit, audio job, or TTS chunk.
 
-| Content | Planned listening default |
+| Content | Listening default |
 | --- | --- |
 | Supported body | Read reconstructed paragraphs |
 | Genuine headings/list items | Read separately; preserve meaningful boundaries |
 | Confirmed pagination/repeated running matter | Skip, with evidence |
-| Confirmed footnotes | Optional; listening preset omits them |
+| Typed footnotes | Optional; listening preset omits them |
 | Captions/tables | Optional; retained unless caller excludes them |
 | Uncertain/preserved content | Read, preserving intentional line structure |
 | Code/poetry/other structures | Preserve structure; do not flatten as prose |
@@ -47,8 +47,8 @@ running matter may be crossed when all other continuation checks succeed.
   `skipRunningMatter`, `optionalContent`, or `userOverride`).
 
 The evidence cases are categorical declarations, not calibrated probabilities.
-`confirmed…` must eventually be supplied by the shared evidence pipeline, not
-inferred from a provisional element kind alone. A caller can override inclusion
+`confirmed…` is supplied by the shared evidence pipeline, never inferred from
+a provisional element kind alone. A caller can override inclusion
 without rewriting the classification. The values support Codable, Hashable, and
 Sendable; decoding validates source-reference shape and nested semantic ranges.
 The result rejects unsupported schema versions.
@@ -56,7 +56,7 @@ The result rejects unsupported schema versions.
 The pass-1 constructors are transport APIs, not inference or validation of a
 whole source document: they cannot prove that referenced IDs exist, that the
 caller supplied correct evidence, or that every source occurrence is covered.
-The future factory must validate those relationships. `blocks` and `omissions`
+The parser-backed factory validates those relationships and source accounting. `blocks` and `omissions`
 are stable projections of the supplied decisions, not classifiers.
 
 ### Ordering and provenance
@@ -98,7 +98,7 @@ navigation section is not. Existing `PdfChapterBuilder.buildFallbackPageChunks`
 already assembles global semantic continuity before assigning a paragraph to
 the section containing its first source page. Preserve this behavior; do not
 implement it again. A paragraph may refer to pages beyond its owning section's
-navigation envelope. Future reading output follows the same ownership rule.
+navigation envelope. Reading output follows the same ownership rule.
 
 ## Pass 2: evidence recovery and diagnostics
 
@@ -227,12 +227,12 @@ deduplicated. Interval indexing avoids scanning every element against every line
 This pass separates whole, exactly mapped source lines inside mixed elements.
 It does not invent a box for part of a physical line, guess through an ambiguous
 mapping. Reconciliation itself does not join body paragraphs; the separate
-pass-5 assembly below consumes its confirmed identities. The reading preset/factory
-remains pass 6.
+pass-5 assembly below consumes its confirmed identities. Pass 6 exposes that
+assembly through the public reading factory.
 
 ## Pass 5: complete body flow
 
-`PdfReadingFlowBuilder` is an internal assembly stage for the future public reading
+`PdfReadingFlowBuilder` is the internal assembly stage used by the public reading
 factory. Page reconstruction retains compact proof after reconciliation: confirmed
 running-matter identities, eligible first/last body edges, and supported or rejected
 same-page connections. It retains no line text, PDFKit objects, or layout graphs.
@@ -260,8 +260,9 @@ interleave **across entries**, while remaining ordered inside each paragraph.
 Canonical page elements, canonical text, and generic export filtering still use
 their existing paths. Excluding arbitrary content in an export does not invoke
 reading assembly. Pass 5's internal lineage references page-local semantic elements;
-pass 6 must translate those contributors to the public input semantic document and
-apply inclusion policy. The assembler itself accepts no user exclusion list.
+pass 6 translates those contributors to the public input semantic document and
+applies inclusion policy. Policy can prevent crossing a confirmed margin by
+including it; it cannot authorize crossing any other kind.
 
 `PdfChapterBuilder.bodyFlowBarriers` reuses the TOC/heuristic boundary selection.
 Artificial 25-page sections create no barrier; the reading paragraph is anchored
@@ -281,6 +282,85 @@ TOC versus artificial grouping, retained versus cleanup-removed folios, native
 PDFKit integration, mocked OCR, native-text retention, determinism, and cancellation.
 These tests are written but have not been executed on Apple platforms here.
 
+## Pass 6: public listening API and policy
+
+```swift
+// Parse once, keeping running matter inspectable.
+let parser = PdfParser(configuration: .listening)
+let book = try await parser.parseAsync(at: url)
+let reading = try await book.readingResultAsync()
+
+let paragraphs = reading.blocks       // Logical blocks; the app owns TTS sizing.
+let skipped = reading.omissions       // Retained elements with evidence/reasons.
+let speechText = reading.toPlainText()
+
+// Change preferences without extraction, OCR, or classification.
+var policy = PdfReadingPolicy.listening
+policy.includesFootnotes = true
+policy.includesTables = false
+let adjusted = try book.readingResult(policy: policy)
+```
+
+`PdfParserConfiguration.listening` changes cleanup to `.minimal` so confirmed
+margins remain available for attribution. All other parser settings and the
+existing default configuration are unchanged. `PdfReadingPolicy.listening` omits
+confirmed running matter and typed footnotes; captions/tables, headings/lists,
+code/poetry/formulas, and uncertain content remain readable. This does not add
+new footnote detection: typed caller content is treated as supplied, while parser
+regions that remain preserved/uncertain are read by default.
+
+`includesFootnotes`, `includesCaptions`, `includesTables`, and
+`includesRunningMatter` provide explicit choices. `overrides` accepts kind-level
+`read`/`skip` choices with precedence over those settings and reports `userOverride`.
+Classification evidence is unchanged by policy. `.includeAll` reads everything.
+An included confirmed margin blocks paragraph assembly across that occurrence,
+so the result stays in spoken source order. An excluded footnote/table/caption
+never becomes permission to join surrounding prose.
+
+Both synchronous `book.readingResult(policy:)` and asynchronous
+`book.readingResultAsync(policy:)` use one factory. The async method checks task
+cancellation between pages, elements, and mapping operations; the synchronous
+method remains synchronous and does not inherit task cancellation. The shared
+sync/async parser core builds the same immutable provenance index with parse
+cancellation checks. Neither reading method invokes extraction/OCR/classification.
+
+The parser freezes a map from page-local source occurrences to canonical chapter
+element IDs, including paragraphs already joined across pages or artificial
+navigation sections. The factory deduplicates contributing IDs in source order
+and verifies that every retained occurrence and page-local contributor appears
+exactly once. References point into `book.semanticDocument`, not temporary
+page-local IDs. No native text, line geometry, or layout graph is added to this
+index. Inconsistent parser provenance conservatively disables the enhanced flow
+and uses the canonical document projection; it never silently drops content or
+causes an otherwise usable parse to fail.
+
+`PdfSemanticDocument.readingResult(policy:)` (and its async counterpart) applies
+policy to supplied content without reconstructing it. Manually constructed books
+also use their chapters as authoritative input, even if their pages were copied
+from a parsed book. Header/footer labels alone receive `uncertainContent` and stay
+readable; explicit kind overrides can exclude them. Persist `PdfReadingResult`
+when finalized omission evidence is needed after Codable round-trip. Deserializing
+a semantic document alone cannot restore private parser evidence.
+
+Invalid/duplicate/blank source IDs throw `PdfReadingError.invalidSourceElementIDs`;
+inconsistent factory occurrence accounting throws `.invalidSourceMapping`.
+Transport constructors still validate reference shape only. Rendering an existing
+reading result with `toPlainText(separator:)` concatenates its finalized read
+blocks, preserves intentional internal line breaks, and adds no metadata titles.
+To change inclusion policy, derive another result from the book/document rather
+than treating a serialized reading result as an evidence source.
+
+`omissions` includes **retained** skipped elements only. With legacy/default
+cleanup, removed margins have no recoverable semantic element or cleaned-text
+range and cannot be restored by `.includeAll`. Use the listening parser preset
+when inspectable omissions matter. Existing `allPlainText()`, generic exports,
+chapter content, and TTS chunking APIs keep their previous behavior.
+
+`PdfReadingResultFactoryTests` adds 25 regressions for public policy, source-ID
+translation/accounting, policy changes and spoken order, manual/serialized input,
+legacy cleanup, Unicode, chapter grouping, sync/async parity, cancellation, and
+native/mocked-OCR parser integration. Execution on Apple platforms is pending.
+
 ## Baseline and desired outcomes
 
 `PdfListeningBaselineTests` generates original fixtures in code. No external
@@ -291,7 +371,8 @@ exact line evidence to isolate individual gates without platform box jitter.
 
 The baseline consumer proxy omits typed headers/footers and retains all other
 elements. This is deliberately labeled `semantic-type-filter` in its output;
-it is not the not-yet-implemented listening policy.
+it is not the public listening policy. `PdfReadingResultFactoryTests` exercises
+that policy and validates public source references.
 
 | Case | Desired outcome | Baseline source finding / owner |
 | --- | --- | --- |
@@ -354,6 +435,7 @@ Pass 2 passed Swift grammar parsing for all 12 changed/new Swift files and
 `git diff --check`. Pass 3 passed the same checks across 11 changed/new Swift
 files. Pass 4 passed those checks for five changed/new Swift files. Pass 5 passed
 them for 11 changed/new Swift files, including the demo boundary-reason label.
+Pass 6 passed those checks for 13 changed/new Swift files.
 Grammar parsing is not Swift compilation or type checking.
 
 Apple execution is pending for this pass. The source-level findings above are
@@ -364,7 +446,7 @@ failures as confirmed runtime results until an Apple test run supplies them.
 On the supported macOS toolchain:
 
 ```sh
-swift test --filter 'PdfReadingContractTests|PdfListeningBaselineTests|PdfSemanticEvidenceRecoveryTests|PdfLayoutRoleClassifierTests|PdfDocumentRunningMatterTests|PdfSemanticReconciliationTests|PdfReadingFlowTests'
+swift test --filter 'PdfReadingContractTests|PdfListeningBaselineTests|PdfSemanticEvidenceRecoveryTests|PdfLayoutRoleClassifierTests|PdfDocumentRunningMatterTests|PdfSemanticReconciliationTests|PdfReadingFlowTests|PdfReadingResultFactoryTests'
 swift test --filter 'PdfSemanticParagraphTests|PdfSemanticContinuityTests|PdfSemanticPaginationTests|PdfSemanticConversionTests|PdfChapterBuilderTests|PdfCleanupParserTests|PdfDocumentTextCleanerTests|PdfGeometryAwareDocumentTextCleanerTests|PdfGeometryAwareDocumentTextCleanerIntegrationTests|PdfLayoutPhase3Tests'
 ```
 

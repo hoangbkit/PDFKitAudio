@@ -7,6 +7,10 @@ import Foundation
 /// conservative automatic layout reconstruction, audiobook cleanup, bounded
 /// cover generation, and retained native text for diagnostics.
 public struct PdfParserConfiguration: Hashable, Sendable {
+    /// Retain margins for inspectable reading decisions. Existing parser
+    /// defaults remain unchanged; obtain speech text through `readingResult()`.
+    public static let listening = PdfParserConfiguration(cleanup: .minimal)
+
     public var ocr: PdfOCRConfiguration
     public var layout: PdfLayoutConfiguration
     public var cleanup: PdfCleanupConfiguration

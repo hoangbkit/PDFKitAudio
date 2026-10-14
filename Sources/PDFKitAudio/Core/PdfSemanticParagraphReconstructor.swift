@@ -22,6 +22,7 @@ enum PdfSemanticParagraphReconstructor {
     struct Context {
         fileprivate let pages: [Int: [String: Profile]]
         fileprivate let pagination: [Int: [Int: PdfSemanticPagination.Side]]
+        fileprivate let runningEvidence: [Int: [Int: PdfReadingEvidence]]
     }
 
     static func context(pages: [PdfPageContent], evidence: [Int: PdfSemanticPageEvidence],
@@ -30,6 +31,7 @@ enum PdfSemanticParagraphReconstructor {
         var result: [Int: [String: Profile]] = [:]
         let decisions = try runningMatter ?? PdfDocumentRunningMatter.detect(pages, evidence: evidence, checkpoint: checkpoint)
         var confirmed: [Int: [Int: PdfSemanticPagination.Side]] = [:]
+        var runningEvidence: [Int: [Int: PdfReadingEvidence]] = [:]
         for page in pages {
             try checkpoint()
             guard let source = evidence[page.pageIndex],
@@ -38,6 +40,8 @@ enum PdfSemanticParagraphReconstructor {
             for (index, line) in source.lines.enumerated() {
                 if let decision = decisions[page.pageIndex]?[line.physicalIndex] {
                     confirmed[page.pageIndex, default: [:]][index] = decision.side
+                    runningEvidence[page.pageIndex, default: [:]][index] = decision.kind == .pagination
+                        ? .confirmedPagination : .confirmedRunningMatter
                 }
             }
             let excluded = Set(candidates.keys).union(confirmed[page.pageIndex]?.keys.map { $0 } ?? [])
@@ -45,7 +49,7 @@ enum PdfSemanticParagraphReconstructor {
                 result[page.pageIndex] = localProfiles(lines: source.lines, texts: texts, excluding: excluded)
             }
         }
-        return Context(pages: result, pagination: confirmed)
+        return Context(pages: result, pagination: confirmed, runningEvidence: runningEvidence)
     }
 
     private static func localProfiles(lines: [PdfSemanticPageEvidence.Line], texts: [String],
@@ -70,12 +74,13 @@ enum PdfSemanticParagraphReconstructor {
     static func reconstruct(page: PdfPageContent, evidence: PdfSemanticPageEvidence?,
                             context: Context? = nil) -> PdfSemanticPageResult {
         var confirmedPagination = context?.pagination[page.pageIndex] ?? [:]
+        var confirmedEvidence = context?.runningEvidence[page.pageIndex] ?? [:]
         var diagnostics = evidence?.diagnostics ?? []
         func fallback() -> PdfSemanticPageResult {
             PdfSemanticReconciler.reconcile(page: page,
                 provisional: .init(elements: page.elements, edges: nil,
                     diagnostics: diagnostics + [.init(code: .reconstructionFallback)]),
-                evidence: evidence, confirmed: confirmedPagination)
+                evidence: evidence, confirmed: confirmedPagination, confirmedEvidence: confirmedEvidence)
         }
         guard let evidence, !evidence.lines.isEmpty else { return fallback() }
         let lines = evidence.lines
@@ -85,6 +90,7 @@ enum PdfSemanticParagraphReconstructor {
             onRejection: { diagnostics.append($0) })
         if context == nil {
             confirmedPagination = PdfSemanticPagination.confirmed(Array(pagination.values))[page.pageIndex] ?? [:]
+            confirmedEvidence = confirmedPagination.mapValues { _ in .confirmedPagination }
         }
         let allPaginationIndexes = Set(pagination.keys).union(confirmedPagination.keys)
         var paginationIndexes = allPaginationIndexes
@@ -271,7 +277,7 @@ enum PdfSemanticParagraphReconstructor {
             let provisional = PdfSemanticPageResult(elements: elements,
                 edges: .init(first: pageEdge(first: true), last: pageEdge(first: false)), diagnostics: diagnostics)
             var result = PdfSemanticReconciler.reconcile(page: page, provisional: provisional,
-                evidence: evidence, confirmed: confirmedPagination)
+                evidence: evidence, confirmed: confirmedPagination, confirmedEvidence: confirmedEvidence)
             // Derive separate reading-flow facts from FINAL identities. Generic
             // semantic assembly still uses literal endpoints and remains unchanged.
             let running = result.bodyFlow.runningMatterIDs

@@ -32,6 +32,7 @@ public struct PdfReadingDecision: Hashable, Codable, Sendable {
 
 public enum PdfReadingError: Error, Equatable, Sendable {
     case invalidSourceElementIDs
+    case invalidSourceMapping
     case unsupportedSchemaVersion(Int)
 }
 
@@ -69,8 +70,7 @@ public struct PdfReadingItem: Hashable, Codable, Sendable {
     }
 }
 
-/// Additive transport contract for a derived reading view. Pass 1 defines these
-/// values; it does not yet provide a parser factory, listening policy or renderer.
+/// Derived reading view produced by `PdfBook.readingResult(policy:)`.
 /// Constructing/decoding a result does not classify, normalize or join text.
 ///
 /// Items are supplied in accepted source order, anchored at their first source
@@ -90,6 +90,12 @@ public struct PdfReadingResult: Hashable, Codable, Sendable {
     /// Logical blocks for app-owned speech segmentation, not TTS chunks.
     public var blocks: [PdfReadingItem] { items.filter { $0.decision.disposition == .read } }
     public var omissions: [PdfReadingItem] { items.filter { $0.decision.disposition == .skip } }
+
+    /// Renders the already finalized read blocks, with no inference or new joins.
+    /// Intentional internal line breaks are retained; no chapter titles are added.
+    public func toPlainText(separator: String = "\n\n") -> String {
+        blocks.map { $0.element.text }.joined(separator: separator)
+    }
 
     public init(title: String, items: [PdfReadingItem]) {
         self.schemaVersion = Self.currentSchemaVersion

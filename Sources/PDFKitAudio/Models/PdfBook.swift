@@ -25,6 +25,7 @@ public final class PdfBook: Sendable {
     public let tableOfContents: [PdfTOCItem]
     public let coverImageData: Data?
     public let fileURL: URL?
+    let readingSource: PdfReadingSource?
 
     /// Typed Swift content for rendering and optional Codable persistence.
     /// Chapter order and identity match the parsed result. Supported paragraph
@@ -33,7 +34,7 @@ public final class PdfBook: Sendable {
         PdfSemanticDocument(title: metadata.title, chapters: chapters.map(\.semanticContent))
     }
 
-    public init(
+    public convenience init(
         metadata: PdfMetadata,
         pages: [PdfPageContent] = [],
         chapters: [PdfChapter],
@@ -41,7 +42,14 @@ public final class PdfBook: Sendable {
         cover: Data?,
         fileURL: URL?
     ) {
+        self.init(metadata: metadata, pages: pages, chapters: chapters, toc: toc,
+            cover: cover, fileURL: fileURL, readingSource: nil)
+    }
+
+    init(metadata: PdfMetadata, pages: [PdfPageContent], chapters: [PdfChapter],
+         toc: [PdfTOCItem], cover: Data?, fileURL: URL?, readingSource: PdfReadingSource?) {
         self.metadata = metadata
+        self.readingSource = readingSource
 
         // Keep one canonical value per source page index even for manually-created
         // books. Parser-produced books already satisfy this invariant, but enforcing
