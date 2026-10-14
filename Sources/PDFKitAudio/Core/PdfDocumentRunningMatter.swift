@@ -54,8 +54,14 @@ enum PdfDocumentRunningMatter {
 
     static func detect(_ pages: [PdfPageContent],
                        evidence: [Int: PdfSemanticPageEvidence] = [:],
+                       layoutFingerprints: [PdfDocumentLayoutFingerprint] = []) -> Decisions {
+        detect(pages, evidence: evidence, layoutFingerprints: layoutFingerprints, checkpoint: {})
+    }
+
+    static func detect(_ pages: [PdfPageContent],
+                       evidence: [Int: PdfSemanticPageEvidence] = [:],
                        layoutFingerprints: [PdfDocumentLayoutFingerprint] = [],
-                       checkpoint: () throws -> Void = {}) rethrows -> Decisions {
+                       checkpoint: () throws -> Void) rethrows -> Decisions {
         var candidates = edgeCandidates(from: pages, layoutFingerprints: layoutFingerprints, excluding: Set(evidence.keys))
         var pagination: [PdfSemanticPagination.Candidate] = []
         for (offset, page) in pages.enumerated() {

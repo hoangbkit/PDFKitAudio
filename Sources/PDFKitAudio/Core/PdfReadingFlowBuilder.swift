@@ -21,7 +21,7 @@ enum PdfReadingFlowBuilder {
 
     static func entries(from pages: [PdfPageContent], chapterStarts: Set<Int> = [],
                         crossesRunningMatter: (PdfSemanticElement, PdfReadingEvidence) -> Bool = { _, _ in true },
-                        checkpoint: () throws -> Void = {}) rethrows -> [Entry] {
+                        checkpoint: () throws -> Void) rethrows -> [Entry] {
         var output: [Entry] = []
         var previous: Previous?
         let duplicates = Set(Dictionary(grouping: pages, by: \.pageIndex).filter { $0.value.count > 1 }.keys)
@@ -76,6 +76,11 @@ enum PdfReadingFlowBuilder {
             }
         }
         return output
+    }
+
+    static func entries(from pages: [PdfPageContent], chapterStarts: Set<Int> = [],
+                        crossesRunningMatter: (PdfSemanticElement, PdfReadingEvidence) -> Bool = { _, _ in true }) -> [Entry] {
+        entries(from: pages, chapterStarts: chapterStarts, crossesRunningMatter: crossesRunningMatter, checkpoint: {})
     }
 
     private static func isRunning(_ element: PdfSemanticElement, on page: PdfPageContent) -> Bool {

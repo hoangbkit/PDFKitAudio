@@ -182,7 +182,7 @@ enum PdfChapterBuilder {
     /// The same real navigation boundaries used by canonical chapter assembly.
     /// Artificial page chunks deliberately contribute no barriers.
     static func bodyFlowBarriers(toc: [PdfTOCItem], pages: [PdfPageContent],
-                                 checkpoint: () throws -> Void = {}) rethrows -> Set<Int> {
+                                 checkpoint: () throws -> Void) rethrows -> Set<Int> {
         try checkpoint()
         guard let first = pages.map(\.pageIndex).min(), let last = pages.map(\.pageIndex).max() else { return [] }
         let boundaries = selectAudiobookBoundaries(toc: toc, validPageRange: first...last)
@@ -190,8 +190,12 @@ enum PdfChapterBuilder {
         return try Set(heuristicStarts(pages: pages, checkpoint: checkpoint).map(\.pageIndex))
     }
 
+    static func bodyFlowBarriers(toc: [PdfTOCItem], pages: [PdfPageContent]) -> Set<Int> {
+        bodyFlowBarriers(toc: toc, pages: pages, checkpoint: {})
+    }
+
     private static func heuristicStarts(pages: [PdfPageContent],
-                                        checkpoint: () throws -> Void = {}) rethrows -> [(pageIndex: Int, title: String)] {
+                                        checkpoint: () throws -> Void) rethrows -> [(pageIndex: Int, title: String)] {
         var chapterStarts: [(pageIndex: Int, title: String)] = []
         let headingRegex = try? NSRegularExpression(
             pattern: "^(?:(?:Chapter|Part|Book)\\s+(?:\\d+|[IVXLCDM]+)\\b.*|Prologue\\b.*|Epilogue\\b.*)$",
@@ -232,7 +236,7 @@ enum PdfChapterBuilder {
 
     private static func buildHeuristic(pages: [PdfPageContent]) -> [PdfChapter] {
         guard let firstPage = pages.first, let lastPage = pages.last else { return [] }
-        let chapterStarts = heuristicStarts(pages: pages)
+        let chapterStarts = heuristicStarts(pages: pages, checkpoint: {})
 
         guard !chapterStarts.isEmpty else {
             return buildFallbackPageChunks(pages: pages)

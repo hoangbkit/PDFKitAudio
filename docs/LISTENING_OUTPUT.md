@@ -493,6 +493,15 @@ Unicode/source mapping, and `.never` behavior tests remain compatibility gates.
 
 ## Validation status
 
+The Apple [Demo Release run #12](https://github.com/hoangbkit/PDFKitAudio/actions/runs/38516478194)
+reached iOS compilation and failed because synchronous calls omitted a throwing
+checkpoint argument on `rethrows` helpers. Swift treats the default argument as
+potentially throwing. The correction adds explicit nonthrowing entry points for
+ordinary calls and requires an explicit checkpoint on cancellation-aware overloads,
+including the related context, flow and provenance helpers used by package tests.
+The reported failure is corrected in source; a new Apple run is still required to
+establish successful compilation, tests and archives.
+
 Pass 2 passed Swift grammar parsing for all 12 changed/new Swift files and
 `git diff --check`. Pass 3 passed the same checks across 11 changed/new Swift
 files. Pass 4 passed those checks for five changed/new Swift files. Pass 5 passed

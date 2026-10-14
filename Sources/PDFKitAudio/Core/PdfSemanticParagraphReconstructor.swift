@@ -26,8 +26,13 @@ enum PdfSemanticParagraphReconstructor {
     }
 
     static func context(pages: [PdfPageContent], evidence: [Int: PdfSemanticPageEvidence],
+                        runningMatter: PdfDocumentRunningMatter.Decisions? = nil) -> Context {
+        context(pages: pages, evidence: evidence, runningMatter: runningMatter, checkpoint: {})
+    }
+
+    static func context(pages: [PdfPageContent], evidence: [Int: PdfSemanticPageEvidence],
                         runningMatter: PdfDocumentRunningMatter.Decisions? = nil,
-                        checkpoint: () throws -> Void = {}) rethrows -> Context {
+                        checkpoint: () throws -> Void) rethrows -> Context {
         var result: [Int: [String: Profile]] = [:]
         let decisions = try runningMatter ?? PdfDocumentRunningMatter.detect(pages, evidence: evidence, checkpoint: checkpoint)
         var confirmed: [Int: [Int: PdfSemanticPagination.Side]] = [:]

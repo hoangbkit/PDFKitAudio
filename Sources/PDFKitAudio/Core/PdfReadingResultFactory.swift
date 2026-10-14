@@ -23,7 +23,7 @@ struct PdfReadingSource: Sendable {
     /// Reject inconsistent/ambiguous attribution conservatively. This cannot
     /// turn an otherwise usable legacy parse into a reading-specific failure.
     static func make(pages: [PdfPageContent], chapters: [PdfChapter], toc: [PdfTOCItem],
-                     checkpoint: () throws -> Void = {}) rethrows -> Self? {
+                     checkpoint: () throws -> Void) rethrows -> Self? {
         var pagesByIndex: [Int: PdfPageContent] = [:]
         for page in pages {
             try checkpoint()
@@ -76,6 +76,10 @@ struct PdfReadingSource: Sendable {
         let barriers = try PdfChapterBuilder.bodyFlowBarriers(toc: toc, pages: pages, checkpoint: checkpoint)
         try checkpoint()
         return .init(lineage: lineage, evidence: evidence, occurrences: covered, chapterStarts: barriers)
+    }
+
+    static func make(pages: [PdfPageContent], chapters: [PdfChapter], toc: [PdfTOCItem]) -> Self? {
+        make(pages: pages, chapters: chapters, toc: toc, checkpoint: {})
     }
 }
 
