@@ -18,6 +18,10 @@ struct ContentView: View {
     @State private var exportDocument = DemoExportDocument(text: "")
     @State private var exportType = UTType.plainText
     @State private var exportName = "Output.txt"
+    @State private var showsDocumentDetails = false
+#if os(iOS)
+    @State private var chapterPath: [String] = []
+#endif
 
     var body: some View {
         platformBody
@@ -25,6 +29,7 @@ struct ContentView: View {
                 DemoElementInspector(model: model) { showsInspector = false }
             }
             .sheet(isPresented: $showsOptions) { DemoConversionControls(model: model) }
+            .sheet(isPresented: $showsDocumentDetails) { documentDetailsSheet }
             .fileImporter(isPresented: $isImporting, allowedContentTypes: [.pdf], allowsMultipleSelection: false) { result in
                 switch result {
                 case let .success(urls): if let url = urls.first { model.load(url: url) }
@@ -54,12 +59,25 @@ struct ContentView: View {
         } detail: { detail }
         .toolbar { ToolbarItemGroup { importActions; parseSettings } }
 #elseif os(iOS)
-        NavigationStack {
-            detail
-                .navigationTitle(model.book == nil ? "PDFKitAudio" : model.title)
+        NavigationStack(path: $chapterPath) {
+            chaptersHome
+                .navigationTitle(model.book == nil ? "PDFKitAudio" : "Chapters")
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItemGroup(placement: .topBarTrailing) { importActions; parseSettings }
+                .toolbar { ToolbarItemGroup(placement: .topBarTrailing) { iOSActions } }
+                .navigationDestination(for: String.self) { chapterID in
+                    if let chapter = model.book?.chapters.first(where: { $0.id == chapterID }) {
+                        detail
+                            .navigationTitle(chapter.title)
+                            .navigationBarTitleDisplayMode(.inline)
+                            .toolbar { ToolbarItemGroup(placement: .topBarTrailing) { iOSActions } }
+                    } else {
+                        ContentUnavailableView("Chapter Unavailable", systemImage: "book.closed")
+                    }
+                }
+                // An import, reparse, or sample replacement invalidates every old chapter route.
+                .onChange(of: model.book.map { ObjectIdentifier($0) }) { _, _ in
+                    chapterPath.removeAll()
+                    showsDocumentDetails = false
                 }
         }
 #endif
@@ -91,6 +109,108 @@ struct ContentView: View {
             Button("Reparse Current PDF") { model.reparse() }
                 .disabled(model.sourceURL == nil || model.isParsing || model.isTypedGallery)
         } label: { Label("Parse Settings", systemImage: "slider.horizontal.3") }
+    }
+
+#if os(iOS)
+    @ViewBuilder private var chaptersHome: some View {
+        if model.isParsing {
+            parsingView
+        } else if let book = model.book {
+            if book.chapters.isEmpty {
+                ContentUnavailableView("No Chapters", systemImage: "text.book.closed",
+                    description: Text("No navigable chapters were found in this document."))
+            } else {
+                List(book.chapters) { chapter in
+                    Button {
+                        openChapter(chapter.id)
+                    } label: {
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(chapter.title).font(.headline).lineLimit(2)
+                                Text(model.isTypedGallery
+                                    ? "\(chapter.elements.count) manually authored elements"
+                                    : "p. \(chapter.pageRange.lowerBound + 1)–\(chapter.pageRange.upperBound + 1) · \(chapter.elements.count) elements")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                        }
+                        .padding(.vertical, 6)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Open \(chapter.title)")
+                }
+                .listStyle(.plain)
+            }
+        } else {
+            emptyState
+        }
+    }
+
+    private var iOSActions: some View {
+        Group {
+            if model.book != nil {
+                Button { showsDocumentDetails = true } label: {
+                    Label("Document Details", systemImage: "info.circle")
+                }
+            }
+            Menu {
+                importActions
+                Divider()
+                parseSettings
+            } label: {
+                Label("More Actions", systemImage: "ellipsis.circle")
+            }
+        }
+    }
+
+    private func openChapter(_ id: String) {
+        guard model.book?.chapters.contains(where: { $0.id == id }) == true else { return }
+        model.selectedChapterID = id
+        model.scope = .chapter
+        model.viewMode = .read
+        chapterPath = [id]
+    }
+#endif
+
+    @ViewBuilder private var documentDetailsSheet: some View {
+#if os(iOS)
+        if let book = model.book {
+            NavigationStack {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        documentSummary(book)
+                        if let description = model.exampleDescription {
+                            Text(description).font(.callout).foregroundStyle(.secondary)
+                        }
+                        if !book.tableOfContents.isEmpty {
+                            Divider()
+                            Text("Outline").font(.headline)
+                            DemoOutlineRows(items: book.tableOfContents, model: model) {
+                                // Outline selection intentionally opens Source for the selected chapter.
+                                showsDocumentDetails = false
+                                if let id = model.selectedChapterID { chapterPath = [id] }
+                            }
+                        }
+                        Divider()
+                        Button("Copy Canonical Page Text") { model.copyCanonicalText() }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(20)
+                }
+                .navigationTitle("Document Details")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { showsDocumentDetails = false }
+                    }
+                }
+            }
+        }
+#else
+        EmptyView()
+#endif
     }
 
     private var sidebar: some View {
@@ -129,17 +249,6 @@ struct ContentView: View {
             parsingView
         } else if let book = model.book {
             VStack(spacing: 0) {
-#if os(iOS)
-                DisclosureGroup("Document Details") {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 12) {
-                            documentSummary(book).padding(.vertical, 8)
-                            if !book.tableOfContents.isEmpty { DemoOutlineRows(items: book.tableOfContents, model: model) }
-                            Button("Copy Canonical Page Text") { model.copyCanonicalText() }.padding(.top, 8)
-                        }
-                    }.frame(maxHeight: 260)
-                }.font(.callout).padding(.horizontal, 16).padding(.top, 12)
-#endif
                 workspaceHeader(book)
                 Divider()
                 workspaceContent
@@ -151,6 +260,7 @@ struct ContentView: View {
 
     private func workspaceHeader(_ book: PdfBook) -> some View {
         VStack(alignment: .leading, spacing: 12) {
+#if os(macOS)
             HStack {
                 Menu {
                     ForEach(book.chapters) { chapter in
@@ -163,24 +273,32 @@ struct ContentView: View {
                     }
                 }.disabled(book.chapters.isEmpty)
                 Spacer()
-                if model.viewMode == .read || model.viewMode == .inspect || model.viewMode == .export {
-                    Picker("Scope", selection: $model.scope) {
-                        ForEach(DemoViewModel.Scope.allCases) { Text($0.rawValue).tag($0) }
-                    }.pickerStyle(.menu).labelsHidden().accessibilityLabel("Content Scope")
-                }
+                scopePicker
             }
             Picker("View", selection: $model.viewMode) {
                 ForEach(DemoViewModel.ViewMode.allCases) { Text($0.rawValue).tag($0) }
-            }
-#if os(macOS)
-            .pickerStyle(.segmented)
-#else
-            .pickerStyle(.menu)
-#endif
+            }.pickerStyle(.segmented)
             if let description = model.exampleDescription {
                 Text(description).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
+#else
+            HStack {
+                Picker("View", selection: $model.viewMode) {
+                    ForEach(DemoViewModel.ViewMode.allCases) { Text($0.rawValue).tag($0) }
+                }.pickerStyle(.menu)
+                Spacer()
+                scopePicker
+            }
+#endif
         }.padding(16)
+    }
+
+    @ViewBuilder private var scopePicker: some View {
+        if model.viewMode == .read || model.viewMode == .inspect || model.viewMode == .export {
+            Picker("Scope", selection: $model.scope) {
+                ForEach(DemoViewModel.Scope.allCases) { Text($0.rawValue).tag($0) }
+            }.pickerStyle(.menu).labelsHidden().accessibilityLabel("Content Scope")
+        }
     }
 
     @ViewBuilder private var workspaceContent: some View {
@@ -442,10 +560,21 @@ private struct DemoCoverImage: View {
 private struct DemoOutlineRows: View {
     let items: [PdfTOCItem]
     @ObservedObject var model: DemoViewModel
+    let onSelect: (() -> Void)?
+
+    init(items: [PdfTOCItem], model: DemoViewModel, onSelect: (() -> Void)? = nil) {
+        self.items = items
+        self.model = model
+        self.onSelect = onSelect
+    }
+
     var body: some View {
         ForEach(items) { item in
             VStack(alignment: .leading, spacing: 6) {
-                Button { model.selectOutlineItem(item) } label: {
+                Button {
+                    model.selectOutlineItem(item)
+                    onSelect?()
+                } label: {
                     HStack {
                         Text(item.title).lineLimit(2)
                         Spacer()
@@ -453,7 +582,9 @@ private struct DemoOutlineRows: View {
                     }
                 }.buttonStyle(.plain).disabled(item.pageIndex == nil)
                 if !item.children.isEmpty {
-                    DisclosureGroup("Subsections") { DemoOutlineRows(items: item.children, model: model) }
+                    DisclosureGroup("Subsections") {
+                        DemoOutlineRows(items: item.children, model: model, onSelect: onSelect)
+                    }
                 }
             }
         }
