@@ -21,7 +21,12 @@ struct ContentView: View {
     @State private var showsDocumentDetails = false
 #if os(iOS)
     @State private var showsChapterSettings = false
+    @State private var pendingChapterAction: ChapterAction?
     @State private var chapterPath: [String] = []
+
+    private enum ChapterAction {
+        case exportReading, exportOutput, importPDF
+    }
 #endif
 
     var body: some View {
@@ -32,7 +37,7 @@ struct ContentView: View {
             .sheet(isPresented: $showsOptions) { DemoConversionControls(model: model) }
             .sheet(isPresented: $showsDocumentDetails) { documentDetailsSheet }
 #if os(iOS)
-            .sheet(isPresented: $showsChapterSettings) { chapterSettingsSheet }
+            .sheet(isPresented: $showsChapterSettings, onDismiss: runPendingChapterAction) { chapterSettingsSheet }
 #endif
             .fileImporter(isPresented: $isImporting, allowedContentTypes: [.pdf], allowsMultipleSelection: false) { result in
                 switch result {
@@ -89,6 +94,7 @@ struct ContentView: View {
                     chapterPath.removeAll()
                     showsDocumentDetails = false
                     showsChapterSettings = false
+                    pendingChapterAction = nil
                 }
         }
 #endif
@@ -230,6 +236,21 @@ struct ContentView: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
+    private func closeSettings(then action: ChapterAction) {
+        pendingChapterAction = action
+        showsChapterSettings = false
+    }
+
+    private func runPendingChapterAction() {
+        guard let action = pendingChapterAction else { return }
+        pendingChapterAction = nil
+        switch action {
+        case .exportReading: exportReading()
+        case .exportOutput: export()
+        case .importPDF: isImporting = true
+        }
+    }
+
     private var chapterSettingsSheet: some View {
         NavigationStack {
             Form {
@@ -262,8 +283,7 @@ struct ContentView: View {
                         Button("Copy Included Text") { model.copyReadingText() }
                             .disabled(!model.canUseReading)
                         Button("Export Included Text…") {
-                            showsChapterSettings = false
-                            exportReading()
+                            closeSettings(then: .exportReading)
                         }.disabled(!model.canUseReading)
                     }
                 }
@@ -319,8 +339,7 @@ struct ContentView: View {
                     Section("Export Actions") {
                         Button("Copy Output") { model.copyOutput() }.disabled(!model.canExport)
                         Button("Export…") {
-                            showsChapterSettings = false
-                            export()
+                            closeSettings(then: .exportOutput)
                         }.disabled(!model.canExport)
                     }
                 }
@@ -347,8 +366,7 @@ struct ContentView: View {
                     }
                     .disabled(model.sourceURL == nil || model.isParsing || model.isTypedGallery)
                     Button("Open PDF…") {
-                        showsChapterSettings = false
-                        isImporting = true
+                        closeSettings(then: .importPDF)
                     }
                     Menu("Load Sample") {
                         ForEach(DemoSample.allCases) { sample in
@@ -573,7 +591,9 @@ struct ContentView: View {
                     Text("Selected UTF-16 interval [\(span.sourceRange.location), \(span.sourceRange.upperBound)) is orange.")
                         .font(.caption).foregroundStyle(.orange)
                 }
+#if os(macOS)
                 Button("Copy Page Text") { model.copy(page.text) }
+#endif
                 highlighted.font(.body.monospaced()).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }.padding(20)
