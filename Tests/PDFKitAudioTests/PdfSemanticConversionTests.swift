@@ -349,7 +349,7 @@ final class PdfSemanticConversionTests: XCTestCase {
         XCTAssertEqual(chapters.map(\.pageRange), [0...24, 25...26])
         let prefix = pages.prefix(24).map(\.text).joined(separator: "\n") + "\n" + first.joined(separator: " ")
         XCTAssertEqual(chapters[0].plainText, prefix + "\n\n" + (ending + first).joined(separator: " "))
-        XCTAssertEqual(chapters[1].plainText, first.joined(separator: " ") + "\n" + first.joined(separator: " "))
+        XCTAssertEqual(chapters[1].plainText, first.joined(separator: " ") + "\n\n" + first.joined(separator: " "))
         XCTAssertTrue(chapters[0].isOCRSourced)
         XCTAssertEqual(chapters[0].confidence, 25.5 / 26, accuracy: 0.000001)
         XCTAssertEqual(chapters[1].confidence, 0.75, accuracy: 0.000001)

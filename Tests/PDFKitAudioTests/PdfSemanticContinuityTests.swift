@@ -186,7 +186,7 @@ final class PdfSemanticContinuityTests: XCTestCase {
         XCTAssertTrue(chapters[1].semanticContent.sourcePageIndexes.contains(25))
         let prefix = pages.prefix(24).map(\.text).joined(separator: "\n") + "\n" + incoming.joined(separator: " ")
         XCTAssertEqual(chapters[0].plainText, prefix + "\n\n" + (outgoing + incoming).joined(separator: " "))
-        XCTAssertEqual(chapters[1].plainText, incoming.joined(separator: " ") + "\n" + incoming.joined(separator: " "))
+        XCTAssertEqual(chapters[1].plainText, incoming.joined(separator: " ") + "\n\n" + incoming.joined(separator: " "))
         try assertAttribution(chapters.flatMap(\.elements), pages: pages)
         XCTAssertEqual(chapters.flatMap(\.elements), PdfSemanticContentBuilder.elements(from: pages))
     }

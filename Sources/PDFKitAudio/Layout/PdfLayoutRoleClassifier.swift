@@ -19,11 +19,12 @@ enum PdfLayoutRoleClassifier {
 
         var assignments: [PdfLayoutRoleAssignment] = []
         for block in valid.sorted(by: stableBlockOrder) {
+            let labeledMargin = isSeparatedLabeledMargin(block, blocks: valid)
             if tableBlockIDs.contains(block.id) {
                 assignments.append(.init(blockID: block.id, role: .tableCell, confidence: tables.filter { $0.blockIDs.contains(block.id) }.map(\.confidence).max() ?? 0.82, signals: ["repeated aligned table grid"]))
                 continue
             }
-            if sidebarIDs.contains(block.id) {
+            if sidebarIDs.contains(block.id) && !labeledMargin {
                 assignments.append(.init(blockID: block.id, role: .sidebar, confidence: 0.96, signals: ["Phase 4 sparse side-lane assignment"]))
                 continue
             }
@@ -52,7 +53,7 @@ enum PdfLayoutRoleClassifier {
             }
 
             let pullQuote = pullQuoteScore(block, blocks: valid, medianFont: pageMedianFont)
-            if pullQuote.score >= 0.72 {
+            if pullQuote.score >= 0.72 && !labeledMargin {
                 assignments.append(.init(blockID: block.id, role: .pullQuote, confidence: pullQuote.score, signals: pullQuote.signals)); continue
             }
 
@@ -90,6 +91,33 @@ enum PdfLayoutRoleClassifier {
         var signals: [String] = []
         mutating func add(_ value: Double, _ signal: String) { score += value; signals.append(signal) }
         var final: Score { Score(score: min(1, max(0, score)), signals: signals) }
+    }
+
+    /// Narrow margin labels can resemble sparse sidebars or centered callouts.
+    /// Leave those labels available to the document pagination stage; this hint
+    /// does not classify or remove running matter and never bypasses tables,
+    /// headings, captions, lists, or reference-backed footnotes.
+    private static func isSeparatedLabeledMargin(_ block: PdfLayoutBlock, blocks: [PdfLayoutBlock]) -> Bool {
+        guard block.lines.count == 1,
+              let pattern = PdfPaginationPattern.parse(block.text), pattern.labeled, !pattern.mixed,
+              block.rect.width > 0, block.rect.width <= 0.30, block.rect.height > 0,
+              block.rect.minX >= 0, block.rect.minY >= 0, block.rect.maxX <= 1, block.rect.maxY <= 1 else { return false }
+        let header = block.rect.maxY <= 0.12
+        guard header || block.rect.minY >= 0.88 else { return false }
+        let prose = blocks.filter {
+            $0.id != block.id && $0.text.split(whereSeparator: \.isWhitespace).count >= 5
+                && PdfPaginationPattern.parse($0.text) == nil
+        }
+        let bodyLines = prose.flatMap(\.lines)
+        guard bodyLines.count >= 2 else { return false }
+        let height = median(bodyLines.map { $0.rect.height })
+        guard height > 0, block.rect.height <= height * 1.5 else { return false }
+        if let font = blockFontSize(block), let bodyFont = medianOptional(bodyLines.compactMap(\.medianFontSize)),
+           !font.isFinite || font <= 0 || font > bodyFont * 1.25 { return false }
+        let bodyEdge = header ? prose.map { $0.rect.minY }.min() : prose.map { $0.rect.maxY }.max()
+        guard let bodyEdge else { return false }
+        let gap = header ? bodyEdge - block.rect.maxY : block.rect.minY - bodyEdge
+        return gap >= max(0.025, height * 1.5)
     }
 
     private static func headingScore(_ block: PdfLayoutBlock, blocks: [PdfLayoutBlock], medianFont: CGFloat) -> Score {

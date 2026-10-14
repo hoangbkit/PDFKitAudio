@@ -53,6 +53,56 @@ final class PdfLayoutRoleClassifierTests: XCTestCase {
         }
     }
 
+    func testSeparatedLabeledHeaderRemainsAvailableToPagination() throws {
+        let narrative = (0..<3).map { index in
+            block(index + 1, text: "Ordinary narrative supplies independent body typography for this page.",
+                x: 0.12, y: 0.30 + CGFloat(index) * 0.025, width: 0.75, height: 0.02)
+        }
+        let label = block(0, text: "Page 25", x: 0.45, y: 0.03, width: 0.10, height: 0.015)
+        let blocks = [label] + narrative
+        let analysis = analyze(blocks)
+        XCTAssertEqual(analysis.role(for: label.id), .body)
+        var inputs: [PdfSemanticLineCandidate] = []
+        let text = PdfLayoutAnalyzer.materialize(blocks: blocks, orderedBlockIDs: blocks.map(\.id),
+            analysis: analysis, semanticLines: { inputs = $0 })
+        let evidence = try XCTUnwrap(PdfSemanticPageEvidence.capture(text: text, candidates: inputs, cleanup: .minimal))
+        let candidates = PdfSemanticPagination.candidates(pageIndex: 0, lines: evidence.lines, texts: inputs.map(\.text))
+        XCTAssertEqual(PdfSemanticPagination.confirmed(Array(candidates.values))[0]?[0], .header)
+    }
+
+    func testExplicitMarginLabelDoesNotBecomeSparseSidebar() {
+        let title = block(0, text: "REPEATED JOURNAL HEADER", x: 0.07, y: 0.04,
+            width: 0.40, height: 0.02, font: 12, bold: true)
+        let label = block(1, text: "Page 1", x: 0.85, y: 0.07,
+            width: 0.05, height: 0.015, font: 10)
+        let narrative = (0..<4).map { index in
+            block(index + 2, text: "Unique page one body line supplies narrative text.",
+                x: 0.07, y: 0.13 + CGFloat(index) * 0.04, width: 0.40, height: 0.02, font: 11)
+        }
+        let blocks = [title, label] + narrative
+        let layout = PdfLayoutRegionDetector.segment(blocks: blocks)
+        XCTAssertTrue(layout.sidebarBlockIDs.contains(label.id))
+        let analysis = PdfLayoutRoleClassifier.analyze(blocks: blocks, layout: layout)
+        XCTAssertEqual(analysis.role(for: label.id), .body)
+        XCTAssertEqual(Set(analysis.assignments.map(\.blockID)), Set(blocks.map(\.id)))
+    }
+
+    func testPaginationLabelHintPreservesInteriorCalloutsStyledHeadingsAndCrowdedHeaders() {
+        let narrative = (0..<3).map { index in
+            block(index + 1, text: "Ordinary narrative supplies independent body typography for this page.",
+                x: 0.12, y: 0.30 + CGFloat(index) * 0.025, width: 0.75, height: 0.02)
+        }
+        let interior = block(0, text: "Page 25", x: 0.45, y: 0.50, width: 0.10, height: 0.015)
+        XCTAssertEqual(analyze([interior] + narrative).role(for: 0), .pullQuote)
+        let heading = block(0, text: "Page 25", x: 0.45, y: 0.03,
+            width: 0.10, height: 0.025, font: 18, bold: true)
+        XCTAssertEqual(analyze([heading] + narrative).role(for: 0), .heading)
+        let crowded = block(0, text: "Page 25", x: 0.45, y: 0.08, width: 0.10, height: 0.015)
+        let nearby = block(4, text: "Nearby prose provides no independent separation from the label.",
+            x: 0.12, y: 0.10, width: 0.75, height: 0.02)
+        XCTAssertEqual(analyze([crowded, nearby] + narrative).role(for: 0), .pullQuote)
+    }
+
     func testSoleNarrowProseBlockHasNoIndependentPullQuoteContext() {
         let incoming = ["to work correctly while preserving sentence continuity.",
                         "The following line still belongs to this paragraph.",

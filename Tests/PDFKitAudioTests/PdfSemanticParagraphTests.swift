@@ -555,10 +555,12 @@ final class PdfSemanticParagraphTests: XCTestCase {
                 let index = page.document?.index(for: page) ?? 0
                 let texts = ["Running header"] + body.map { "Page \(index) " + $0 } + ["\(index + 1)"]
                 let observations = texts.enumerated().map { offset, text in
+                    let footer = offset == texts.count - 1
                     let y: CGFloat = offset == 0 ? 0.03 : offset == 7 ? 0.95
                         : 0.2 + CGFloat(offset - 1) * 0.025 + (offset >= 4 ? 0.04 : 0)
                     return PdfOCREngine.OCRObservation(text: text,
-                        rect: CGRect(x: 0.12, y: y, width: 0.75, height: 0.02), confidence: 1, sourceOrder: offset)
+                        rect: CGRect(x: footer ? 0.48 : 0.12, y: y, width: footer ? 0.10 : 0.75, height: 0.02),
+                        confidence: 1, sourceOrder: offset)
                 }
                 return .init(text: texts.joined(separator: "\n"), confidence: 1, observations: observations)
             })
