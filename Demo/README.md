@@ -32,10 +32,14 @@ section appears once in its starting section. Chapter selection and
 PDF outline navigation remain available. The outline includes nested entries.
 On iOS, the root screen is a scrollable chapter list; tap a chapter to navigate
 to its own workspace (defaulting to Read in Chapter scope), then use Back to
-choose another. View and scope selectors are compact and no cover, metadata,
-sample description or outline is pinned above chapter content. The toolbar's
-Document Details button opens a separate sheet for cover, metadata, original
-sample description, outline and canonical-text copying. Selecting an outline
+choose another. The chapter detail shows content immediately below the native
+navigation bar: no pinned workspace header, reading controls, filter strip,
+document metadata or export options. Tap the toolbar gear to open one scrollable
+Chapter Settings sheet for View, Scope, Reading Filter, Listening Options,
+view-specific Source/Export options and actions, import/reparse settings and
+Document Details. Export/import file presenters open after the settings sheet
+dismisses. Document Details contains the cover, metadata, original sample
+description, outline and canonical-text copying. Selecting an outline
 entry opens the matching chapter in Source mode at the selected page.
 Importing, reparsing or replacing a sample clears the old navigation route.
 On macOS, document details and outline remain in the sidebar, and chapter
