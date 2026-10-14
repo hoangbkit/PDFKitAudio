@@ -77,15 +77,20 @@ enum PdfDocumentLayoutFingerprintBuilder {
     }
 
     private static func styleBucket(for block: PdfLayoutBlock) -> PdfDocumentLayoutStyleBucket? {
-        let fontSizes = block.lines.compactMap(\.medianFontSize).sorted()
+        let fontSizes = block.lines.compactMap(\.medianFontSize)
+            .filter { $0.isFinite && $0 > 0 }
+            .sorted()
         let fontSize: CGFloat?
         if fontSizes.isEmpty {
             fontSize = nil
         } else {
             let middle = fontSizes.count / 2
-            fontSize = fontSizes.count.isMultiple(of: 2)
-                ? (fontSizes[middle - 1] + fontSizes[middle]) / 2
-                : fontSizes[middle]
+            if fontSizes.count.isMultiple(of: 2) {
+                let lower = fontSizes[middle - 1]
+                fontSize = lower + (fontSizes[middle] - lower) / 2
+            } else {
+                fontSize = fontSizes[middle]
+            }
         }
 
         let boldValues = block.lines.compactMap(\.isPredominantlyBold)
@@ -93,8 +98,10 @@ enum PdfDocumentLayoutFingerprintBuilder {
             ? nil
             : boldValues.filter { $0 }.count * 2 >= boldValues.count
 
-        guard fontSize != nil || bold != nil else { return nil }
-        let fontBand = fontSize.map { Int(($0 / 2).rounded()) }
+        // An out-of-range value cannot be converted to Int without trapping.
+        // Retain independent bold evidence if no usable font band exists.
+        let fontBand = fontSize.flatMap { Int(exactly: ($0 / 2).rounded()) }
+        guard fontBand != nil || bold != nil else { return nil }
         return PdfDocumentLayoutStyleBucket(
             fontSizeBand: fontBand,
             isPredominantlyBold: bold

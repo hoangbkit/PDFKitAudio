@@ -18,6 +18,16 @@ struct ContentView: View {
     @State private var exportDocument = DemoExportDocument(text: "")
     @State private var exportType = UTType.plainText
     @State private var exportName = "Output.txt"
+    @State private var showsDocumentDetails = false
+#if os(iOS)
+    @State private var showsChapterSettings = false
+    @State private var pendingChapterAction: ChapterAction?
+    @State private var chapterPath: [String] = []
+
+    private enum ChapterAction {
+        case exportReading, exportOutput, importPDF
+    }
+#endif
 
     var body: some View {
         platformBody
@@ -25,6 +35,10 @@ struct ContentView: View {
                 DemoElementInspector(model: model) { showsInspector = false }
             }
             .sheet(isPresented: $showsOptions) { DemoConversionControls(model: model) }
+            .sheet(isPresented: $showsDocumentDetails) { documentDetailsSheet }
+#if os(iOS)
+            .sheet(isPresented: $showsChapterSettings, onDismiss: runPendingChapterAction) { chapterSettingsSheet }
+#endif
             .fileImporter(isPresented: $isImporting, allowedContentTypes: [.pdf], allowsMultipleSelection: false) { result in
                 switch result {
                 case let .success(urls): if let url = urls.first { model.load(url: url) }
@@ -54,12 +68,33 @@ struct ContentView: View {
         } detail: { detail }
         .toolbar { ToolbarItemGroup { importActions; parseSettings } }
 #elseif os(iOS)
-        NavigationStack {
-            detail
-                .navigationTitle(model.book == nil ? "PDFKitAudio" : model.title)
+        NavigationStack(path: $chapterPath) {
+            chaptersHome
+                .navigationTitle(model.book == nil ? "PDFKitAudio" : "Chapters")
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItemGroup(placement: .topBarTrailing) { importActions; parseSettings }
+                .toolbar { ToolbarItemGroup(placement: .topBarTrailing) { homeActions } }
+                .navigationDestination(for: String.self) { chapterID in
+                    if let chapter = model.book?.chapters.first(where: { $0.id == chapterID }) {
+                        detail
+                            .navigationTitle(chapter.title)
+                            .navigationBarTitleDisplayMode(.inline)
+                            .toolbar {
+                                ToolbarItem(placement: .topBarTrailing) {
+                                    Button { showsChapterSettings = true } label: {
+                                        Label("Chapter Settings", systemImage: "gearshape")
+                                    }
+                                }
+                            }
+                    } else {
+                        ContentUnavailableView("Chapter Unavailable", systemImage: "book.closed")
+                    }
+                }
+                // An import, reparse, or sample replacement invalidates every old chapter route.
+                .onChange(of: model.book.map { ObjectIdentifier($0) }) { _, _ in
+                    chapterPath.removeAll()
+                    showsDocumentDetails = false
+                    showsChapterSettings = false
+                    pendingChapterAction = nil
                 }
         }
 #endif
@@ -93,6 +128,269 @@ struct ContentView: View {
         } label: { Label("Parse Settings", systemImage: "slider.horizontal.3") }
     }
 
+#if os(iOS)
+    @ViewBuilder private var chaptersHome: some View {
+        if model.isParsing {
+            parsingView
+        } else if let book = model.book {
+            if book.chapters.isEmpty {
+                ContentUnavailableView("No Chapters", systemImage: "text.book.closed",
+                    description: Text("No navigable chapters were found in this document."))
+            } else {
+                List(book.chapters) { chapter in
+                    Button {
+                        openChapter(chapter.id)
+                    } label: {
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(chapter.title).font(.headline).lineLimit(2)
+                                Text(model.isTypedGallery
+                                    ? "\(chapter.elements.count) manually authored elements"
+                                    : "p. \(chapter.pageRange.lowerBound + 1)–\(chapter.pageRange.upperBound + 1) · \(chapter.elements.count) elements")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                        }
+                        .padding(.vertical, 6)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Open \(chapter.title)")
+                }
+                .listStyle(.plain)
+            }
+        } else {
+            emptyState
+        }
+    }
+
+    private var homeActions: some View {
+        Group {
+            if model.book != nil {
+                Button { showsDocumentDetails = true } label: {
+                    Label("Document Details", systemImage: "info.circle")
+                }
+            }
+            Menu {
+                importActions
+                Divider()
+                parseSettings
+            } label: {
+                Label("More Actions", systemImage: "ellipsis.circle")
+            }
+        }
+    }
+
+    private func openChapter(_ id: String) {
+        guard model.book?.chapters.contains(where: { $0.id == id }) == true else { return }
+        model.selectedChapterID = id
+        model.scope = .chapter
+        model.viewMode = .read
+        showsChapterSettings = false
+        chapterPath = [id]
+    }
+#endif
+
+    @ViewBuilder private var documentDetailsSheet: some View {
+#if os(iOS)
+        NavigationStack {
+            documentDetailsPage
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { showsDocumentDetails = false }
+                    }
+                }
+        }
+#else
+        EmptyView()
+#endif
+    }
+
+#if os(iOS)
+    private var documentDetailsPage: some View {
+        ScrollView {
+            if let book = model.book {
+                VStack(alignment: .leading, spacing: 16) {
+                    documentSummary(book)
+                    if let description = model.exampleDescription {
+                        Text(description).font(.callout).foregroundStyle(.secondary)
+                    }
+                    if !book.tableOfContents.isEmpty {
+                        Divider()
+                        Text("Outline").font(.headline)
+                        DemoOutlineRows(items: book.tableOfContents, model: model) {
+                            showsChapterSettings = false
+                            showsDocumentDetails = false
+                            if let id = model.selectedChapterID { chapterPath = [id] }
+                        }
+                    }
+                    Divider()
+                    Button("Copy Canonical Page Text") { model.copyCanonicalText() }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(20)
+            }
+        }
+        .navigationTitle("Document Details")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func closeSettings(then action: ChapterAction) {
+        pendingChapterAction = action
+        showsChapterSettings = false
+    }
+
+    private func runPendingChapterAction() {
+        guard let action = pendingChapterAction else { return }
+        pendingChapterAction = nil
+        switch action {
+        case .exportReading: exportReading()
+        case .exportOutput: export()
+        case .importPDF: isImporting = true
+        }
+    }
+
+    private var chapterSettingsSheet: some View {
+        NavigationStack {
+            Form {
+                Section("View") {
+                    Picker("Content View", selection: $model.viewMode) {
+                        ForEach(DemoViewModel.ViewMode.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    Picker("Content Scope", selection: $model.scope) {
+                        ForEach(DemoViewModel.Scope.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                }
+
+                if model.viewMode == .read {
+                    Section("Reading Filter") {
+                        Picker("Show", selection: $model.readingFilter) {
+                            ForEach(DemoViewModel.ReadingFilter.allCases) { Text($0.rawValue).tag($0) }
+                        }
+                        Text("Uncertain content remains readable. Skipped content can still be inspected.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    Section("Listening Options") {
+                        Toggle("Footnotes", isOn: $model.readingPolicy.includesFootnotes)
+                        Toggle("Captions", isOn: $model.readingPolicy.includesCaptions)
+                        Toggle("Tables", isOn: $model.readingPolicy.includesTables)
+                        Toggle("Confirmed Headers and Footers", isOn: $model.readingPolicy.includesRunningMatter)
+                        Button("Reset to Listening Defaults") { model.readingPolicy = .listening }
+                        Button("Include All Content") { model.readingPolicy = .includeAll }
+                    }
+                    Section("Reading Actions") {
+                        Button("Copy Included Text") { model.copyReadingText() }
+                            .disabled(!model.canUseReading)
+                        Button("Export Included Text…") {
+                            closeSettings(then: .exportReading)
+                        }.disabled(!model.canUseReading)
+                    }
+                }
+
+                if model.viewMode == .source, let book = model.book, !book.pages.isEmpty {
+                    Section("Source Options") {
+                        Picker("Page", selection: $model.selectedPageIndex) {
+                            ForEach(book.pages, id: \.pageIndex) { page in
+                                Text("Page \(page.pageIndex + 1)").tag(page.pageIndex)
+                            }
+                        }
+                        Picker("Source", selection: $model.sourceMode) {
+                            ForEach(DemoViewModel.SourceMode.allCases) { Text($0.rawValue).tag($0) }
+                        }
+                        if let page = model.selectedPage {
+                            Button("Copy Page Text") { model.copy(page.text) }
+                        }
+                    }
+                }
+
+                if model.viewMode == .export {
+                    Section("Export Options") {
+                        Picker("Format", selection: $model.format) {
+                            ForEach(DemoViewModel.ExportFormat.allCases) { Text($0.rawValue).tag($0) }
+                        }
+                        Toggle("Include Chapter Titles", isOn: $model.includeChapterTitles)
+                        Picker("Element Filter", selection: $model.filterMode) {
+                            ForEach(DemoViewModel.FilterMode.allCases) { Text($0.rawValue).tag($0) }
+                        }
+                        if model.filterMode != .all {
+                            HStack {
+                                Button("Select All") { model.filterKinds = Set(PdfElementKind.allCases) }
+                                Spacer()
+                                Button("Clear") { model.filterKinds = [] }
+                            }
+                            ForEach(PdfElementKind.allCases, id: \.self) { kind in
+                                Toggle(kind.demoTitle, isOn: Binding(
+                                    get: { model.filterKinds.contains(kind) },
+                                    set: { if $0 { model.filterKinds.insert(kind) }
+                                           else { model.filterKinds.remove(kind) } }
+                                ))
+                            }
+                        }
+                        if model.format == .html {
+                            Picker("HTML Container", selection: $model.htmlFormat) {
+                                Text("Fragment").tag(PdfHTMLFormat.fragment)
+                                Text("Full Document").tag(PdfHTMLFormat.document)
+                            }
+                            Toggle("Include Default Styles", isOn: $model.includesDefaultStyles)
+                            Toggle("HTML Preview", isOn: $model.showsHTMLPreview)
+                        }
+                    }
+                    Section("Export Actions") {
+                        Button("Copy Output") { model.copyOutput() }.disabled(!model.canExport)
+                        Button("Export…") {
+                            closeSettings(then: .exportOutput)
+                        }.disabled(!model.canExport)
+                    }
+                }
+
+                Section("Document") {
+                    NavigationLink {
+                        documentDetailsPage
+                    } label: {
+                        Label("Document Details", systemImage: "info.circle")
+                    }
+                    Picker("OCR", selection: $model.ocrMode) {
+                        Text("Auto").tag(OCROptions.auto)
+                        Text("Always").tag(OCROptions.always)
+                        Text("Never").tag(OCROptions.never)
+                    }
+                    Picker("Layout", selection: $model.layoutMode) {
+                        Text("Auto").tag(PdfLayoutMode.auto)
+                        Text("Always").tag(PdfLayoutMode.always)
+                        Text("Never").tag(PdfLayoutMode.never)
+                    }
+                    Button("Reparse Current PDF") {
+                        showsChapterSettings = false
+                        model.reparse()
+                    }
+                    .disabled(model.sourceURL == nil || model.isParsing || model.isTypedGallery)
+                    Button("Open PDF…") {
+                        closeSettings(then: .importPDF)
+                    }
+                    Menu("Load Sample") {
+                        ForEach(DemoSample.allCases) { sample in
+                            Button(sample.rawValue) {
+                                showsChapterSettings = false
+                                model.loadSample(sample)
+                            }
+                        }
+                    }
+                    Text("OCR and layout changes take effect on the next import or reparse.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("Chapter Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { showsChapterSettings = false }
+                }
+            }
+        }
+    }
+#endif
+
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let book = model.book {
@@ -117,7 +415,7 @@ struct ContentView: View {
                     .font(.caption).padding(16)
             } else {
                 Text("PDFKitAudio").font(.title2.bold()).padding(20)
-                Text("Paragraphs, source attribution and configurable exports.")
+                Text("Listening paragraphs, skip decisions and source inspection.")
                     .font(.callout).foregroundStyle(.secondary).padding(.horizontal, 20)
                 Spacer()
             }
@@ -128,22 +426,15 @@ struct ContentView: View {
         if model.isParsing {
             parsingView
         } else if let book = model.book {
+#if os(macOS)
             VStack(spacing: 0) {
-#if os(iOS)
-                DisclosureGroup("Document Details") {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 12) {
-                            documentSummary(book).padding(.vertical, 8)
-                            if !book.tableOfContents.isEmpty { DemoOutlineRows(items: book.tableOfContents, model: model) }
-                            Button("Copy Canonical Page Text") { model.copyCanonicalText() }.padding(.top, 8)
-                        }
-                    }.frame(maxHeight: 260)
-                }.font(.callout).padding(.horizontal, 16).padding(.top, 12)
-#endif
                 workspaceHeader(book)
                 Divider()
                 workspaceContent
             }
+#else
+            workspaceContent
+#endif
         } else {
             emptyState
         }
@@ -151,6 +442,7 @@ struct ContentView: View {
 
     private func workspaceHeader(_ book: PdfBook) -> some View {
         VStack(alignment: .leading, spacing: 12) {
+#if os(macOS)
             HStack {
                 Menu {
                     ForEach(book.chapters) { chapter in
@@ -163,24 +455,32 @@ struct ContentView: View {
                     }
                 }.disabled(book.chapters.isEmpty)
                 Spacer()
-                if model.viewMode == .read || model.viewMode == .inspect || model.viewMode == .export {
-                    Picker("Scope", selection: $model.scope) {
-                        ForEach(DemoViewModel.Scope.allCases) { Text($0.rawValue).tag($0) }
-                    }.pickerStyle(.menu).labelsHidden().accessibilityLabel("Content Scope")
-                }
+                scopePicker
             }
             Picker("View", selection: $model.viewMode) {
                 ForEach(DemoViewModel.ViewMode.allCases) { Text($0.rawValue).tag($0) }
-            }
-#if os(macOS)
-            .pickerStyle(.segmented)
-#else
-            .pickerStyle(.menu)
-#endif
+            }.pickerStyle(.segmented)
             if let description = model.exampleDescription {
                 Text(description).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
+#else
+            HStack {
+                Picker("View", selection: $model.viewMode) {
+                    ForEach(DemoViewModel.ViewMode.allCases) { Text($0.rawValue).tag($0) }
+                }.pickerStyle(.menu)
+                Spacer()
+                scopePicker
+            }
+#endif
         }.padding(16)
+    }
+
+    @ViewBuilder private var scopePicker: some View {
+        if model.viewMode == .read || model.viewMode == .inspect || model.viewMode == .export {
+            Picker("Scope", selection: $model.scope) {
+                ForEach(DemoViewModel.Scope.allCases) { Text($0.rawValue).tag($0) }
+            }.pickerStyle(.menu).labelsHidden().accessibilityLabel("Content Scope")
+        }
     }
 
     @ViewBuilder private var workspaceContent: some View {
@@ -194,39 +494,10 @@ struct ContentView: View {
     }
 
     private var reader: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 28) {
-                Text("Semantic content · all element kinds").font(.caption).foregroundStyle(.secondary)
-                if model.scopedChapters.isEmpty {
-                    ContentUnavailableView("No Semantic Chapters", systemImage: "doc.text",
-                        description: Text("Use Source to inspect available page text."))
-                }
-                ForEach(model.scopedChapters) { chapter in
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(chapter.title).font(.title3.bold())
-                        if chapter.elements.isEmpty {
-                            Text("No semantic elements owned by this section. A paragraph may continue from an earlier section; inspect Document scope.")
-                                .font(.callout).foregroundStyle(.secondary)
-                        }
-                    }
-                    ForEach(chapter.elements) { element in
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack(alignment: .firstTextBaseline) {
-                                Text(element.kind.demoTitle).font(.caption).foregroundStyle(.secondary)
-                                Spacer()
-                                Button {
-                                    inspect(element)
-                                } label: {
-                                    Label(sourceLabel(element), systemImage: "info.circle")
-                                        .font(.caption)
-                                }.buttonStyle(.borderless).accessibilityLabel("Inspect \(element.kind.demoTitle)")
-                            }
-                            DemoElementBody(element: element).textSelection(.enabled)
-                        }.frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
-            }.padding(24).frame(maxWidth: 860, alignment: .leading).frame(maxWidth: .infinity)
-        }
+        DemoReadingPreview(model: model, inspect: { item in
+            model.inspectReading(item)
+            showsInspector = true
+        }, export: exportReading)
     }
 
     private var elementList: some View {
@@ -265,6 +536,7 @@ struct ContentView: View {
     private var sourceView: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let book = model.book, !book.pages.isEmpty {
+#if os(macOS)
                 HStack {
                     Picker("Page", selection: $model.selectedPageIndex) {
                         ForEach(book.pages, id: \.pageIndex) { page in Text("Page \(page.pageIndex + 1)").tag(page.pageIndex) }
@@ -274,9 +546,12 @@ struct ContentView: View {
                         ForEach(DemoViewModel.SourceMode.allCases) { Text($0.rawValue).tag($0) }
                     }.pickerStyle(.menu)
                 }.padding(.horizontal, 16).padding(.top, 12)
+#endif
                 if let page = model.selectedPage {
+#if os(macOS)
                     Text("Page \(page.pageIndex + 1) · selected \(page.extractionSource.rawValue) · extraction confidence \(Int(page.confidence * 100))%")
                         .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 16)
+#endif
                     switch model.sourceMode {
                     case .pdf:
                         if let url = model.sourceURL {
@@ -310,13 +585,15 @@ struct ContentView: View {
         } else { highlighted = Text(page.text) }
         return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text("Canonical selected page text after layout/source selection and cleanup. Physical wraps can remain here; Read shows normalized semantic content.")
+                Text("Canonical selected page text after extraction and cleanup. Physical wraps can remain here; Read shows the listening output.")
                     .font(.caption).foregroundStyle(.secondary)
                 if let span {
                     Text("Selected UTF-16 interval [\(span.sourceRange.location), \(span.sourceRange.upperBound)) is orange.")
                         .font(.caption).foregroundStyle(.orange)
                 }
+#if os(macOS)
                 Button("Copy Page Text") { model.copy(page.text) }
+#endif
                 highlighted.font(.body.monospaced()).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }.padding(20)
@@ -325,6 +602,7 @@ struct ContentView: View {
 
     private var exportView: some View {
         VStack(alignment: .leading, spacing: 12) {
+#if os(macOS)
             VStack(alignment: .leading, spacing: 10) {
                 Picker("Format", selection: $model.format) {
                     ForEach(DemoViewModel.ExportFormat.allCases) { Text($0.rawValue).tag($0) }
@@ -345,6 +623,7 @@ struct ContentView: View {
                 }
             }.padding(16)
             Divider()
+#endif
             if model.isConverting {
                 VStack(spacing: 8) { ProgressView(); Text("Converting…").foregroundStyle(.secondary) }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -416,7 +695,7 @@ struct ContentView: View {
         VStack(spacing: 18) {
             Image(systemName: "doc.text.magnifyingglass").font(.system(size: 48)).foregroundStyle(.secondary)
             Text("Read the paragraph, inspect its source").font(.title2.bold()).multilineTextAlignment(.center)
-            Text("Open a PDF to compare physical page text with semantic paragraphs and configurable text, Markdown and HTML output.")
+            Text("Open a PDF to review listening paragraphs, inspect skipped content and compare everything with the original pages.")
                 .foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 480)
             Button("Use Sample PDF") { model.loadSample(.bundled) }.buttonStyle(.borderedProminent)
             HStack {
@@ -433,6 +712,13 @@ struct ContentView: View {
         return "\(pages.count) pages"
     }
     private func inspect(_ element: PdfSemanticElement) { model.inspect(element); showsInspector = true }
+    private func exportReading() {
+        guard model.canUseReading else { return }
+        exportDocument = DemoExportDocument(text: model.readingText)
+        exportType = .plainText
+        exportName = model.readingExportFilename
+        isExporting = true
+    }
     private func export() {
         guard model.canExport else { return }
         // Snapshot preview bytes/type/name before presenting the platform exporter.
@@ -464,10 +750,21 @@ private struct DemoCoverImage: View {
 private struct DemoOutlineRows: View {
     let items: [PdfTOCItem]
     @ObservedObject var model: DemoViewModel
+    let onSelect: (() -> Void)?
+
+    init(items: [PdfTOCItem], model: DemoViewModel, onSelect: (() -> Void)? = nil) {
+        self.items = items
+        self.model = model
+        self.onSelect = onSelect
+    }
+
     var body: some View {
         ForEach(items) { item in
             VStack(alignment: .leading, spacing: 6) {
-                Button { model.selectOutlineItem(item) } label: {
+                Button {
+                    model.selectOutlineItem(item)
+                    onSelect?()
+                } label: {
                     HStack {
                         Text(item.title).lineLimit(2)
                         Spacer()
@@ -475,7 +772,9 @@ private struct DemoOutlineRows: View {
                     }
                 }.buttonStyle(.plain).disabled(item.pageIndex == nil)
                 if !item.children.isEmpty {
-                    DisclosureGroup("Subsections") { DemoOutlineRows(items: item.children, model: model) }
+                    DisclosureGroup("Subsections") {
+                        DemoOutlineRows(items: item.children, model: model, onSelect: onSelect)
+                    }
                 }
             }
         }

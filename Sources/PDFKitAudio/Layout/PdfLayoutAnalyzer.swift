@@ -381,14 +381,17 @@ enum PdfLayoutAnalyzer {
         }
 
         var emittedTables: Set<Int> = []
-        let rolesByID = Dictionary(analysis.assignments.map { ($0.blockID, $0.role) },
+        let assignmentsByID = Dictionary(analysis.assignments.map { ($0.blockID, $0) },
             uniquingKeysWith: { first, _ in first })
+        let rolesByID = assignmentsByID.mapValues(\.role)
         var parts: [String] = []
         var semanticCandidates: [PdfSemanticLineCandidate] = []
         func recordPreserved(_ text: String, role: PdfLayoutRole, lane: String, blockID: Int) {
             guard semanticLines != nil else { return }
+            let assignment = assignmentsByID[blockID].flatMap { $0.role == role ? $0 : nil }
             semanticCandidates += PdfSemanticPageEvidence.textLines(text).map {
-                PdfSemanticLineCandidate(text: $0.text, role: role, lane: lane, blockID: blockID)
+                PdfSemanticLineCandidate(text: $0.text, role: role, lane: lane, blockID: blockID,
+                    roleConfidence: assignment?.confidence, roleSignals: assignment?.signals ?? [])
             }
         }
         parts.reserveCapacity(orderedBlockIDs.count)
@@ -443,7 +446,9 @@ enum PdfLayoutAnalyzer {
                         PdfSemanticLineCandidate(text: line.text, rect: line.rect,
                             fontSize: line.semanticFontSize, role: rolesByID[blockID] ?? .unknown,
                             lane: semanticLane(blockID), blockID: blockID,
-                            transitionBefore: index == 0 ? semanticTransition(blockID) : nil)
+                            transitionBefore: index == 0 ? semanticTransition(blockID) : nil,
+                            roleConfidence: assignmentsByID[blockID]?.confidence,
+                            roleSignals: assignmentsByID[blockID]?.signals ?? [])
                     }
                 }
             }

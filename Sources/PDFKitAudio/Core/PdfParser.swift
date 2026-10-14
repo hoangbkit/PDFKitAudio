@@ -244,25 +244,31 @@ public final class PdfParser: Sendable {
 
         try control.checkpoint()
         control.report(stage: .cleaning, completedPages: pageCount, totalPages: pageCount)
+        var runningMatter = try PdfDocumentRunningMatter.detect(pages, evidence: semanticEvidence,
+            layoutFingerprints: layoutFingerprints, checkpoint: { try control.checkpoint() })
         pages = PdfDocumentTextCleaner.clean(
             pages,
             configuration: cleanupConfiguration,
             layoutFingerprints: layoutFingerprints,
+            decisions: runningMatter,
             onPageTextChange: { page, removed, cleaned in
+                runningMatter[page.pageIndex] = PdfDocumentRunningMatter.rebase(runningMatter[page.pageIndex] ?? [:],
+                    removing: removed, oldText: page.text, newText: cleaned)
                 semanticEvidence[page.pageIndex] = semanticEvidence[page.pageIndex]?
                     .removingLines(removed, from: page.text, newText: cleaned)
             }
         )
 
         let semanticContext = try PdfSemanticParagraphReconstructor.context(
-            pages: pages, evidence: semanticEvidence, checkpoint: { try control.checkpoint() })
+            pages: pages, evidence: semanticEvidence, runningMatter: runningMatter, checkpoint: { try control.checkpoint() })
         pages = try pages.map { page in
             try control.checkpoint()
             guard let evidence = semanticEvidence.removeValue(forKey: page.pageIndex) else { return page }
             let reconstructed = PdfSemanticParagraphReconstructor.reconstruct(page: page, evidence: evidence, context: semanticContext)
             return PdfPageContent(pageIndex: page.pageIndex, nativeText: page.nativeText,
                 text: page.text, extractionSource: page.extractionSource,
-                confidence: page.confidence, elements: reconstructed.elements, continuityEdges: reconstructed.edges)
+                confidence: page.confidence, elements: reconstructed.elements, continuityEdges: reconstructed.edges,
+                semanticDiagnostics: reconstructed.diagnostics, bodyFlow: reconstructed.bodyFlow)
         }
         semanticEvidence.removeAll()
 
@@ -278,7 +284,9 @@ public final class PdfParser: Sendable {
                     extractionSource: page.extractionSource,
                     confidence: page.confidence,
                     elements: page.reconstructedElements,
-                    continuityEdges: page.continuityEdges
+                    continuityEdges: page.continuityEdges,
+                    semanticDiagnostics: page.semanticDiagnostics,
+                    bodyFlow: page.bodyFlow
                 )
             }
         }
@@ -291,6 +299,8 @@ public final class PdfParser: Sendable {
         let tableOfContents = PdfTOCParser.parse(document: document)
         try control.checkpoint()
         let chapters = PdfChapterBuilder.build(toc: tableOfContents, pages: pages)
+        let readingSource = try PdfReadingSource.make(pages: pages, chapters: chapters, toc: tableOfContents,
+            checkpoint: { try control.checkpoint() })
 
         let metadata = PdfMetadata(
             title: title,
@@ -317,7 +327,8 @@ public final class PdfParser: Sendable {
             chapters: chapters,
             toc: tableOfContents,
             cover: coverData,
-            fileURL: fileURL
+            fileURL: fileURL,
+            readingSource: readingSource
         )
 
         control.report(stage: .finished, completedPages: pageCount, totalPages: pageCount)

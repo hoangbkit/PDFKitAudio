@@ -22,23 +22,39 @@ enum PdfSemanticParagraphReconstructor {
     struct Context {
         fileprivate let pages: [Int: [String: Profile]]
         fileprivate let pagination: [Int: [Int: PdfSemanticPagination.Side]]
+        fileprivate let runningEvidence: [Int: [Int: PdfReadingEvidence]]
     }
 
     static func context(pages: [PdfPageContent], evidence: [Int: PdfSemanticPageEvidence],
-                        checkpoint: () throws -> Void = {}) rethrows -> Context {
+                        runningMatter: PdfDocumentRunningMatter.Decisions? = nil) -> Context {
+        context(pages: pages, evidence: evidence, runningMatter: runningMatter, checkpoint: {})
+    }
+
+    static func context(pages: [PdfPageContent], evidence: [Int: PdfSemanticPageEvidence],
+                        runningMatter: PdfDocumentRunningMatter.Decisions? = nil,
+                        checkpoint: () throws -> Void) rethrows -> Context {
         var result: [Int: [String: Profile]] = [:]
-        var pagination: [PdfSemanticPagination.Candidate] = []
+        let decisions = try runningMatter ?? PdfDocumentRunningMatter.detect(pages, evidence: evidence, checkpoint: checkpoint)
+        var confirmed: [Int: [Int: PdfSemanticPagination.Side]] = [:]
+        var runningEvidence: [Int: [Int: PdfReadingEvidence]] = [:]
         for page in pages {
             try checkpoint()
             guard let source = evidence[page.pageIndex],
                   let texts = text(for: source.lines, in: page.text) else { continue }
             let candidates = PdfSemanticPagination.candidates(pageIndex: page.pageIndex, lines: source.lines, texts: texts)
-            pagination.append(contentsOf: candidates.values)
-            if source.canSupplyBodyContext(excluding: Set(candidates.keys)) {
-                result[page.pageIndex] = localProfiles(lines: source.lines, texts: texts, excluding: Set(candidates.keys))
+            for (index, line) in source.lines.enumerated() {
+                if let decision = decisions[page.pageIndex]?[line.physicalIndex] {
+                    confirmed[page.pageIndex, default: [:]][index] = decision.side
+                    runningEvidence[page.pageIndex, default: [:]][index] = decision.kind == .pagination
+                        ? .confirmedPagination : .confirmedRunningMatter
+                }
+            }
+            let excluded = Set(candidates.keys).union(confirmed[page.pageIndex]?.keys.map { $0 } ?? [])
+            if source.canSupplyBodyContext(excluding: excluded) {
+                result[page.pageIndex] = localProfiles(lines: source.lines, texts: texts, excluding: excluded)
             }
         }
-        return Context(pages: result, pagination: PdfSemanticPagination.confirmed(pagination))
+        return Context(pages: result, pagination: confirmed, runningEvidence: runningEvidence)
     }
 
     private static func localProfiles(lines: [PdfSemanticPageEvidence.Line], texts: [String],
@@ -62,15 +78,27 @@ enum PdfSemanticParagraphReconstructor {
 
     static func reconstruct(page: PdfPageContent, evidence: PdfSemanticPageEvidence?,
                             context: Context? = nil) -> PdfSemanticPageResult {
-        func fallback() -> PdfSemanticPageResult { .init(elements: page.elements, edges: nil) }
+        var confirmedPagination = context?.pagination[page.pageIndex] ?? [:]
+        var confirmedEvidence = context?.runningEvidence[page.pageIndex] ?? [:]
+        var diagnostics = evidence?.diagnostics ?? []
+        func fallback() -> PdfSemanticPageResult {
+            PdfSemanticReconciler.reconcile(page: page,
+                provisional: .init(elements: page.elements, edges: nil,
+                    diagnostics: diagnostics + [.init(code: .reconstructionFallback)]),
+                evidence: evidence, confirmed: confirmedPagination, confirmedEvidence: confirmedEvidence)
+        }
         guard let evidence, !evidence.lines.isEmpty else { return fallback() }
         let lines = evidence.lines
+        guard lines.contains(where: \.isAligned) else { return fallback() }
         guard let texts = text(for: lines, in: page.text) else { return fallback() }
-        let pagination = PdfSemanticPagination.candidates(pageIndex: page.pageIndex, lines: lines, texts: texts)
-        let allPaginationIndexes = Set(pagination.keys)
+        let pagination = PdfSemanticPagination.candidates(pageIndex: page.pageIndex, lines: lines, texts: texts,
+            onRejection: { diagnostics.append($0) })
+        if context == nil {
+            confirmedPagination = PdfSemanticPagination.confirmed(Array(pagination.values))[page.pageIndex] ?? [:]
+            confirmedEvidence = confirmedPagination.mapValues { _ in .confirmedPagination }
+        }
+        let allPaginationIndexes = Set(pagination.keys).union(confirmedPagination.keys)
         var paginationIndexes = allPaginationIndexes
-        let confirmedPagination = context?.pagination[page.pageIndex]
-            ?? PdfSemanticPagination.confirmed(Array(pagination.values))[page.pageIndex] ?? [:]
         let laneIndexes = Dictionary(grouping: lines.indices, by: { lines[$0].lane })
         let local = context?.pages[page.pageIndex]
             ?? localProfiles(lines: lines, texts: texts, excluding: paginationIndexes)
@@ -96,8 +124,12 @@ enum PdfSemanticParagraphReconstructor {
                 paginationIndexes.remove(index)
             }
         }
+        for index in paginationIndexes.sorted() where confirmedPagination[index] == nil {
+            diagnostics.append(.init(code: pagination[index]?.separated == true
+                ? .paginationSequenceUnconfirmed : .paginationInsufficientSeparation, sourceRange: lines[index].range))
+        }
         let pageProfile = profile(lines: lines, texts: texts, indexes: Array(lines.indices),
-            excluding: repeatedMarkers.union(pagination.keys))
+            excluding: repeatedMarkers.union(allPaginationIndexes))
         let headings = Set(lines.indices.filter { index in
             guard !paginationIndexes.contains(index), let rect = lines[index].rect else { return false }
             let profile = pageProfile
@@ -141,7 +173,9 @@ enum PdfSemanticParagraphReconstructor {
             let previous = index - 1
             let decision: PdfSemanticBoundary
             let sameLane = lines[previous].lane == lines[index].lane
-            if paginationIndexes.contains(previous) || paginationIndexes.contains(index) {
+            if lines[index].alignmentBarrierBefore && (lines[index].isAligned || lines[previous].isAligned) {
+                decision = .init(decision: .unresolved, reasons: [.insufficientEvidence])
+            } else if paginationIndexes.contains(previous) || paginationIndexes.contains(index) {
                 let confirmed = confirmedPagination[previous] != nil || confirmedPagination[index] != nil
                 decision = .init(decision: confirmed ? .newParagraph : .unresolved,
                     reasons: confirmed ? [.structuralBoundary] : [.insufficientEvidence])
@@ -187,8 +221,7 @@ enum PdfSemanticParagraphReconstructor {
                     let range = try PdfTextRange(location: first.location, length: last.upperBound - first.location)
                     let value = try range.substring(in: page.text)
                     let output = try PdfTextRange(location: 0, length: value.utf16.count)
-                    let content = confirmedPagination[group.indexes[0]]?.content(value) ?? .preservedContent(text: value)
-                    return try PdfSemanticElement(content: content,
+                    return try PdfSemanticElement(content: .preservedContent(text: value),
                         sourceSpans: [PdfSourceSpan(pageIndex: page.pageIndex, sourceRange: range,
                             outputRange: output, extractionSource: page.extractionSource)],
                         leadingBoundary: group.boundary)
@@ -246,7 +279,54 @@ enum PdfSemanticParagraphReconstructor {
                 return edge(index: index, elementID: element.id, lines: lines, profile: profile, first: first,
                     allowContinuity: evidence.allowsPageContinuity)
             }
-            return .init(elements: elements, edges: .init(first: pageEdge(first: true), last: pageEdge(first: false)))
+            let provisional = PdfSemanticPageResult(elements: elements,
+                edges: .init(first: pageEdge(first: true), last: pageEdge(first: false)), diagnostics: diagnostics)
+            var result = PdfSemanticReconciler.reconcile(page: page, provisional: provisional,
+                evidence: evidence, confirmed: confirmedPagination, confirmedEvidence: confirmedEvidence)
+            // Derive separate reading-flow facts from FINAL identities. Generic
+            // semantic assembly still uses literal endpoints and remains unchanged.
+            let running = result.bodyFlow.runningMatterIDs
+            let indexesByRange = Dictionary(grouping: lines.indices, by: { lines[$0].range })
+            func sourceIndex(_ element: PdfSemanticElement, first: Bool) -> Int? {
+                guard element.kind == .paragraph,
+                      element.sourceSpans.allSatisfy({ $0.pageIndex == page.pageIndex }),
+                      let span = first ? element.sourceSpans.first : element.sourceSpans.last,
+                      let indexes = indexesByRange[span.sourceRange], indexes.count == 1,
+                      body(indexes[0]) else { return nil }
+                return indexes[0]
+            }
+            func readingEdge(_ element: PdfSemanticElement?, first: Bool) -> PdfSemanticProseEdge? {
+                guard let element, let index = sourceIndex(element, first: first),
+                      let profile = profiles[lines[index].lane] else { return nil }
+                return edge(index: index, elementID: element.id, lines: lines, profile: profile,
+                    first: first, allowContinuity: evidence.allowsPageContinuity)
+            }
+            let retained = result.elements.filter { !running.contains($0.id) }
+            result.bodyFlow.first = readingEdge(retained.first, first: true)
+            result.bodyFlow.last = readingEdge(retained.last, first: false)
+            let bodyLaneIndexes = laneIndexes.mapValues { $0.filter { confirmedPagination[$0] == nil } }
+            var previous: (position: Int, element: PdfSemanticElement)?
+            for (position, element) in result.elements.enumerated() {
+                if running.contains(element.id) { continue }
+                defer { previous = (position, element) }
+                guard let prior = previous, position > prior.position + 1,
+                      let left = sourceIndex(prior.element, first: false),
+                      let right = sourceIndex(element, first: true), left < right else { continue }
+                let decision: PdfSemanticBoundary
+                if !evidence.allowsPageContinuity
+                    || lines[(left + 1)...right].contains(where: { !$0.isAligned || $0.alignmentBarrierBefore }) {
+                    decision = .init(decision: .unresolved, reasons: [.insufficientEvidence])
+                } else if lines[left].lane == lines[right].lane, let profile = profiles[lines[right].lane] {
+                    decision = boundary(previous: left, current: right, lines: lines, texts: texts, profile: profile)
+                } else {
+                    decision = columnBoundary(previous: left, current: right, lines: lines, texts: texts,
+                        profiles: profiles, laneIndexes: bodyLaneIndexes)
+                }
+                result.bodyFlow.connections[element.id] = .init(previousID: prior.element.id,
+                    boundary: .init(decision: decision.decision, reasons: decision.reasons + [.confirmedRunningMatter]),
+                    discretionaryHyphen: lines[left].trailingDiscretionaryHyphen)
+            }
+            return result
         } catch {
             // A metadata mismatch cannot drop source text or crash a PDF import.
             return fallback()
@@ -361,7 +441,7 @@ enum PdfSemanticParagraphReconstructor {
                ordinaryTypography(left), ordinaryTypography(right),
                compatibleFonts(lines[left].fontSize, lines[right].fontSize),
                coherent(a, b), lines[left].lane == lines[right].lane,
-               !lines[right].explicitBreakBefore, b.minY - a.minY <= height * 3,
+               !lines[right].explicitBreakBefore, !lines[right].alignmentBarrierBefore, b.minY - a.minY <= height * 3,
                abs(leading(a) - leading(b)) <= max(height * 0.5, width * 0.035) {
                 steps.append(b.minY - a.minY)
             }

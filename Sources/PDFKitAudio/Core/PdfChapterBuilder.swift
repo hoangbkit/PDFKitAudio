@@ -179,9 +179,23 @@ enum PdfChapterBuilder {
         return trimmed.isEmpty ? "Untitled" : trimmed
     }
 
-    private static func buildHeuristic(pages: [PdfPageContent]) -> [PdfChapter] {
-        guard let firstPage = pages.first, let lastPage = pages.last else { return [] }
+    /// The same real navigation boundaries used by canonical chapter assembly.
+    /// Artificial page chunks deliberately contribute no barriers.
+    static func bodyFlowBarriers(toc: [PdfTOCItem], pages: [PdfPageContent],
+                                 checkpoint: () throws -> Void) rethrows -> Set<Int> {
+        try checkpoint()
+        guard let first = pages.map(\.pageIndex).min(), let last = pages.map(\.pageIndex).max() else { return [] }
+        let boundaries = selectAudiobookBoundaries(toc: toc, validPageRange: first...last)
+        if !boundaries.isEmpty { return Set(boundaries.map(\.pageIndex)) }
+        return try Set(heuristicStarts(pages: pages, checkpoint: checkpoint).map(\.pageIndex))
+    }
 
+    static func bodyFlowBarriers(toc: [PdfTOCItem], pages: [PdfPageContent]) -> Set<Int> {
+        bodyFlowBarriers(toc: toc, pages: pages, checkpoint: {})
+    }
+
+    private static func heuristicStarts(pages: [PdfPageContent],
+                                        checkpoint: () throws -> Void) rethrows -> [(pageIndex: Int, title: String)] {
         var chapterStarts: [(pageIndex: Int, title: String)] = []
         let headingRegex = try? NSRegularExpression(
             pattern: "^(?:(?:Chapter|Part|Book)\\s+(?:\\d+|[IVXLCDM]+)\\b.*|Prologue\\b.*|Epilogue\\b.*)$",
@@ -189,8 +203,22 @@ enum PdfChapterBuilder {
         )
 
         for page in pages where !page.text.isEmpty {
-            for line in page.text.components(separatedBy: .newlines).prefix(4) {
-                let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            try checkpoint()
+            let runningSpans = page.elements.filter { page.bodyFlow.runningMatterIDs.contains($0.id) }
+                .flatMap(\.sourceSpans).filter { $0.pageIndex == page.pageIndex }
+            let candidates: [String]
+            if runningSpans.isEmpty {
+                // Retain legacy newline handling for manually supplied pages.
+                candidates = page.text.components(separatedBy: .newlines).prefix(4)
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            } else {
+                // Repeated "Chapter II" headers must not manufacture real
+                // chapter starts. A meaningful first heading has no such proof.
+                candidates = PdfSemanticPageEvidence.textLines(page.text).prefix(while: { $0.index < 4 })
+                    .filter { line in !runningSpans.contains(where: { $0.sourceRange.location <= line.range.location
+                        && $0.sourceRange.upperBound >= line.range.upperBound }) }.map(\.text)
+            }
+            for trimmed in candidates {
                 guard trimmed.count >= 4, trimmed.count < 120,
                       let headingRegex else {
                     continue
@@ -202,6 +230,13 @@ enum PdfChapterBuilder {
                 }
             }
         }
+
+        return chapterStarts
+    }
+
+    private static func buildHeuristic(pages: [PdfPageContent]) -> [PdfChapter] {
+        guard let firstPage = pages.first, let lastPage = pages.last else { return [] }
+        let chapterStarts = heuristicStarts(pages: pages, checkpoint: {})
 
         guard !chapterStarts.isEmpty else {
             return buildFallbackPageChunks(pages: pages)

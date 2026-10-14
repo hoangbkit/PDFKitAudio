@@ -25,6 +25,23 @@ struct PdfSemanticPageEdges: Sendable {
 struct PdfSemanticPageResult {
     let elements: [PdfSemanticElement]
     let edges: PdfSemanticPageEdges?
+    var diagnostics: [PdfSemanticDiagnostic] = []
+    var bodyFlow = PdfSemanticBodyFlow()
+}
+
+/// Parser-owned proof, independent of public element kinds and reading policy.
+/// Only compact identities, boundaries and scalar edge facts outlive evidence.
+struct PdfSemanticBodyFlow: Sendable {
+    struct Connection: Sendable {
+        let previousID: String
+        let boundary: PdfSemanticBoundary
+        let discretionaryHyphen: Bool
+    }
+    var runningMatterIDs: Set<String> = []
+    var runningMatterEvidence: [String: PdfReadingEvidence] = [:]
+    var first: PdfSemanticProseEdge?
+    var last: PdfSemanticProseEdge?
+    var connections: [String: Connection] = [:]
 }
 
 enum PdfSemanticContinuity {

@@ -17,11 +17,16 @@ struct PdfLayoutLine {
     let sourceOrder: Int
 
     var medianFontSize: CGFloat? {
-        let values = fragments.compactMap { $0.style?.fontSize }.sorted()
+        // Invalid PDF font hints are absent evidence, not values to sort or average.
+        let values = fragments.compactMap { $0.style?.fontSize }
+            .filter { $0.isFinite && $0 > 0 }
+            .sorted()
         guard !values.isEmpty else { return nil }
         let middle = values.count / 2
         if values.count.isMultiple(of: 2) {
-            return (values[middle - 1] + values[middle]) / 2
+            // Both endpoints are finite and positive; their sum might overflow.
+            let lower = values[middle - 1]
+            return lower + (values[middle] - lower) / 2
         }
         return values[middle]
     }

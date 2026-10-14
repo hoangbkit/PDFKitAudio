@@ -81,6 +81,7 @@ public enum PdfBoundaryReason: String, Codable, Hashable, Sendable {
     case textualContinuation
     case lineExtent
     case acceptedReadingOrder
+    case confirmedRunningMatter
 }
 
 /// Describes the boundary immediately before an element in reading order.

@@ -216,6 +216,43 @@ Parsed output models are immutable and Sendable. Generated page, TOC, chapter, a
 
 `PdfChapter.htmlPreview` remains an escaped, immutable convenience representation derived during chapter construction. Canonical selected text and page provenance remain the source of truth.
 
+### Listening output contracts and evidence (issue #12, passes 1–7)
+
+`PdfReadingResult` and related typed values define logical reading blocks and
+inspectable omission decisions, independently of semantic type and app-owned
+TTS chunking. Pass 6 exposes `book.readingResult(policy:)` and its cancellation-aware
+`readingResultAsync` counterpart. Pass 1 establishes the contract and regression baseline. Pass 2 preserves uniquely aligned line
+evidence after local mismatches and exposes `page.semanticDiagnostics` for
+alignment, geometry, and pagination rejection reasons. Uncertain regions stay
+readable and block speculative joins. Pass 3 shares pagination/running-matter
+decisions between cleanup and retained semantics, including sequence-backed
+recovery of sparse, inset, and dash-decorated folios. With line evidence, rejected
+candidates are no longer deleted by a separate text-position fallback.
+Pass 4 reviews every provisional element against those frozen decisions,
+splits exactly mapped mixed blocks, and reports accepted or rejected corrections.
+Pass 5 adds internal body-flow assembly across confirmed margins with exact source
+attribution and real chapter barriers. Canonical text and generic export filtering
+keep their existing behavior. The listening policy skips confirmed margins and typed
+footnotes, retains uncertain content, and supports explicit inclusion choices. See [the listening contract and acceptance cases](docs/LISTENING_OUTPUT.md).
+
+```swift
+let book = try await PdfParser(configuration: .listening).parseAsync(at: url)
+let reading = try await book.readingResultAsync()
+let blocks = reading.blocks       // Feed logical blocks to app-owned TTS chunking.
+let skipped = reading.omissions   // Inspect evidence, reasons, and source spans.
+let text = reading.toPlainText()
+```
+
+Use `PdfReadingPolicy.includeAll` or customize optional content without reparsing.
+Including a margin prevents joins across it; filtering arbitrary content never
+creates a new join. The listening parser preset retains margins for inspection;
+text already removed by legacy cleanup cannot appear in `omissions`.
+
+The shared macOS/iOS demo now uses this API in Read, with included/skipped/uncertain
+inspection, listening options, source navigation, and reading text copy/export.
+Choose **Paragraphs & Page Numbers** to inspect body flow across retained margins.
+See [the demo guide](Demo/README.md) and [consumer adoption examples](docs/LISTENING_OUTPUT.md).
+
 ### Typed semantic output (issue #9, passes 1–6)
 
 Swift apps can access `page.elements`, `chapter.elements`,
@@ -372,8 +409,8 @@ Or build and launch it:
 make example-run
 ```
 
-The demo bundles `Demo/sample.pdf` and supports user-selected PDFs, rich semantic
-rendering, ordered element/source inspection, and exact configurable
+The demo bundles `Demo/sample.pdf` and supports user-selected PDFs, listening
+previews and policy choices, rich semantic rendering, ordered element/source inspection, and exact configurable
 text/Markdown/HTML previews with copy/export. Source PDF, selected page text and
 raw native text are separate views. Samples also include small original PDFs for
 wraps, paragraphs, inline emphasis, page/column transitions, uncertain structures
