@@ -195,12 +195,11 @@ final class PdfSemanticContinuityTests: XCTestCase {
         let lines = Array(repeating: outgoing[0], count: 25)
         let pages = try (0..<26).map { try page($0, lines, step: 0.028) }
         let chapters = PdfChapterBuilder.build(toc: [], pages: pages)
-        XCTAssertEqual(chapters.count, 2)
+        XCTAssertEqual(chapters.count, 1)
+        XCTAssertEqual(chapters[0].pageRange, 0...25)
+        XCTAssertEqual(chapters[0].order, 0)
         XCTAssertEqual(chapters[0].elements.count, 1)
         XCTAssertEqual(chapters[0].elements[0].sourcePageIndexes, Array(0..<26))
-        XCTAssertTrue(chapters[1].elements.isEmpty)
-        XCTAssertTrue(chapters[1].plainText.isEmpty)
-        XCTAssertFalse(chapters[1].htmlPreview.contains("<section"))
         XCTAssertEqual(chapters[0].elements[0].text, Array(repeating: outgoing[0], count: 650).joined(separator: " "))
         try assertAttribution(chapters.flatMap(\.elements), pages: pages)
     }
