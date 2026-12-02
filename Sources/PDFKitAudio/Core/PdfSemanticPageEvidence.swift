@@ -38,7 +38,10 @@ struct PdfSemanticLineCandidate {
     /// Source blank lines are evidence only when the complete line sequence fits.
     /// Materializer-inserted block separators must not become explicit paragraphs.
     static func markingSourceBreaks(_ candidates: [Self], sourceText: String) -> [Self] {
-        let lines = PdfSemanticPageEvidence.textLines(sourceText)
+        let normalized = sourceText
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        let lines = PdfSemanticPageEvidence.textLines(normalized)
         guard lines.count == candidates.count,
               zip(lines, candidates).allSatisfy({ pair in pair.0.text == pair.1.text.trimmingCharacters(in: .whitespacesAndNewlines) }) else {
             return candidates
@@ -113,9 +116,10 @@ struct PdfSemanticPageEvidence {
         var offset = 0
         return text.components(separatedBy: "\n").enumerated().compactMap { index, raw in
             defer { offset += raw.utf16.count + 1 }
-            let trimmed = raw.trimmingCharacters(in: .whitespaces)
-            guard !trimmed.isEmpty else { return nil }
-            let leading = raw.prefix { $0.isWhitespace }.utf16.count
+            guard let start = raw.firstIndex(where: { !$0.isWhitespace }),
+                  let last = raw.lastIndex(where: { !$0.isWhitespace }) else { return nil }
+            let trimmed = String(raw[start...last])
+            let leading = raw[..<start].utf16.count
             return TextLine(text: trimmed,
                 range: try! PdfTextRange(location: offset + leading, length: trimmed.utf16.count), index: index)
         }

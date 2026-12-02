@@ -9,9 +9,9 @@ enum PdfTableLinearizer {
 
         let normalizedRows = rows.map { row in
             row.sorted {
-                if abs($0.rect.minX - $1.rect.minX) > 0.000_001 {
-                    return $0.rect.minX < $1.rect.minX
-                }
+                let lhsX = ($0.rect.minX * 1_000_000).rounded()
+                let rhsX = ($1.rect.minX * 1_000_000).rounded()
+                if lhsX != rhsX { return lhsX < rhsX }
                 if $0.blockID != $1.blockID { return $0.blockID < $1.blockID }
                 return $0.lineID < $1.lineID
             }

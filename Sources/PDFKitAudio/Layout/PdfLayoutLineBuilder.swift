@@ -23,12 +23,12 @@ enum PdfLayoutLineBuilder {
         }
 
         rows.sort {
-            if abs($0.rect.minY - $1.rect.minY) > 0.000_001 {
-                return $0.rect.minY < $1.rect.minY
-            }
-            if abs($0.rect.minX - $1.rect.minX) > 0.000_001 {
-                return $0.rect.minX < $1.rect.minX
-            }
+            let lhsY = ($0.rect.minY * 1_000_000).rounded()
+            let rhsY = ($1.rect.minY * 1_000_000).rounded()
+            if lhsY != rhsY { return lhsY < rhsY }
+            let lhsX = ($0.rect.minX * 1_000_000).rounded()
+            let rhsX = ($1.rect.minX * 1_000_000).rounded()
+            if lhsX != rhsX { return lhsX < rhsX }
             return $0.minimumSourceOrder < $1.minimumSourceOrder
         }
 
@@ -54,12 +54,12 @@ enum PdfLayoutLineBuilder {
         }
 
         return output.sorted {
-            if abs($0.rect.minY - $1.rect.minY) > 0.000_001 {
-                return $0.rect.minY < $1.rect.minY
-            }
-            if abs($0.rect.minX - $1.rect.minX) > 0.000_001 {
-                return $0.rect.minX < $1.rect.minX
-            }
+            let lhsY = ($0.rect.minY * 1_000_000).rounded()
+            let rhsY = ($1.rect.minY * 1_000_000).rounded()
+            if lhsY != rhsY { return lhsY < rhsY }
+            let lhsX = ($0.rect.minX * 1_000_000).rounded()
+            let rhsX = ($1.rect.minX * 1_000_000).rounded()
+            if lhsX != rhsX { return lhsX < rhsX }
             return $0.sourceOrder < $1.sourceOrder
         }
         .enumerated()
@@ -174,9 +174,9 @@ enum PdfLayoutLineBuilder {
     ) -> [[PdfLayoutFragment]] {
         guard fragments.count > 1 else { return [fragments] }
         let ordered = fragments.sorted {
-            if abs($0.rect.minX - $1.rect.minX) > 0.000_001 {
-                return $0.rect.minX < $1.rect.minX
-            }
+            let lhsX = ($0.rect.minX * 1_000_000).rounded()
+            let rhsX = ($1.rect.minX * 1_000_000).rounded()
+            if lhsX != rhsX { return lhsX < rhsX }
             return $0.sourceOrder < $1.sourceOrder
         }
 
@@ -291,13 +291,13 @@ enum PdfLayoutLineBuilder {
         fragments.sorted { lhs, rhs in
             switch direction {
             case .leftToRight:
-                if abs(lhs.rect.minX - rhs.rect.minX) > 0.000_001 {
-                    return lhs.rect.minX < rhs.rect.minX
-                }
+                let lhsX = (lhs.rect.minX * 1_000_000).rounded()
+                let rhsX = (rhs.rect.minX * 1_000_000).rounded()
+                if lhsX != rhsX { return lhsX < rhsX }
             case .rightToLeft:
-                if abs(lhs.rect.maxX - rhs.rect.maxX) > 0.000_001 {
-                    return lhs.rect.maxX > rhs.rect.maxX
-                }
+                let lhsX = (lhs.rect.maxX * 1_000_000).rounded()
+                let rhsX = (rhs.rect.maxX * 1_000_000).rounded()
+                if lhsX != rhsX { return lhsX > rhsX }
             }
             return lhs.sourceOrder < rhs.sourceOrder
         }
@@ -349,12 +349,12 @@ enum PdfLayoutLineBuilder {
         _ lhs: PdfLayoutFragment,
         _ rhs: PdfLayoutFragment
     ) -> Bool {
-        if abs(lhs.rect.midY - rhs.rect.midY) > 0.000_001 {
-            return lhs.rect.midY < rhs.rect.midY
-        }
-        if abs(lhs.rect.minX - rhs.rect.minX) > 0.000_001 {
-            return lhs.rect.minX < rhs.rect.minX
-        }
+        let lhsY = (lhs.rect.midY * 1_000_000).rounded()
+        let rhsY = (rhs.rect.midY * 1_000_000).rounded()
+        if lhsY != rhsY { return lhsY < rhsY }
+        let lhsX = (lhs.rect.minX * 1_000_000).rounded()
+        let rhsX = (rhs.rect.minX * 1_000_000).rounded()
+        if lhsX != rhsX { return lhsX < rhsX }
         return lhs.sourceOrder < rhs.sourceOrder
     }
 

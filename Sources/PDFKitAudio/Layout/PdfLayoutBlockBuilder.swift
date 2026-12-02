@@ -270,22 +270,22 @@ enum PdfLayoutBlockBuilder {
     }
 
     private static func stableGeometryOrder(_ lhs: PdfLayoutLine, _ rhs: PdfLayoutLine) -> Bool {
-        if abs(lhs.rect.minY - rhs.rect.minY) > 0.000_001 {
-            return lhs.rect.minY < rhs.rect.minY
-        }
-        if abs(lhs.rect.minX - rhs.rect.minX) > 0.000_001 {
-            return lhs.rect.minX < rhs.rect.minX
-        }
+        let lhsY = (lhs.rect.minY * 1_000_000).rounded()
+        let rhsY = (rhs.rect.minY * 1_000_000).rounded()
+        if lhsY != rhsY { return lhsY < rhsY }
+        let lhsX = (lhs.rect.minX * 1_000_000).rounded()
+        let rhsX = (rhs.rect.minX * 1_000_000).rounded()
+        if lhsX != rhsX { return lhsX < rhsX }
         return lhs.sourceOrder < rhs.sourceOrder
     }
 
     private static func stableBlockOrder(_ lhs: BlockDraft, _ rhs: BlockDraft) -> Bool {
-        if abs(lhs.rect.minY - rhs.rect.minY) > 0.000_001 {
-            return lhs.rect.minY < rhs.rect.minY
-        }
-        if abs(lhs.rect.minX - rhs.rect.minX) > 0.000_001 {
-            return lhs.rect.minX < rhs.rect.minX
-        }
+        let lhsY = (lhs.rect.minY * 1_000_000).rounded()
+        let rhsY = (rhs.rect.minY * 1_000_000).rounded()
+        if lhsY != rhsY { return lhsY < rhsY }
+        let lhsX = (lhs.rect.minX * 1_000_000).rounded()
+        let rhsX = (rhs.rect.minX * 1_000_000).rounded()
+        if lhsX != rhsX { return lhsX < rhsX }
         return lhs.minimumSourceOrder < rhs.minimumSourceOrder
     }
 

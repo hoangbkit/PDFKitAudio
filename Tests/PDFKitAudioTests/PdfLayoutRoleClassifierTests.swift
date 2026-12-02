@@ -332,6 +332,36 @@ final class PdfLayoutRoleClassifierTests: XCTestCase {
         }
     }
 
+    func testRightColumnHeadingLinksWithinOwnColumnWithoutCreatingBackwardCycle() {
+        let blocks = [
+            block(0, text: "Left column opening paragraph with body font.", x: 0.08, y: 0.10, width: 0.36, height: 0.10, font: 12),
+            block(1, text: "Left column second paragraph at the same vertical band.", x: 0.08, y: 0.26, width: 0.36, height: 0.16, font: 12),
+            block(2, text: "Left column closing paragraph.", x: 0.08, y: 0.48, width: 0.36, height: 0.16, font: 12),
+            block(3, text: "Right Section", x: 0.56, y: 0.10, width: 0.28, height: 0.05, font: 18, bold: true),
+            block(4, text: "Right column body immediately following right heading.", x: 0.56, y: 0.26, width: 0.36, height: 0.16, font: 12),
+            block(5, text: "Right column closing paragraph.", x: 0.56, y: 0.48, width: 0.36, height: 0.16, font: 12)
+        ]
+        let layout = PdfLayoutRegionDetector.segment(blocks: blocks)
+        let analysis = PdfLayoutRoleClassifier.analyze(blocks: blocks, layout: layout)
+
+        XCTAssertEqual(analysis.role(for: 3), .heading)
+        XCTAssertTrue(analysis.readingOrderHints.additionalPrecedence.contains {
+            $0.fromBlockID == 3 && $0.toBlockID == 4
+        })
+        XCTAssertFalse(analysis.readingOrderHints.additionalPrecedence.contains {
+            $0.fromBlockID == 3 && $0.toBlockID == 1
+        })
+
+        let order = PdfReadingOrderResolver.resolve(
+            blocks: blocks,
+            layout: layout,
+            hints: analysis.readingOrderHints
+        )
+        XCTAssertFalse(order.usedFallback)
+        XCTAssertTrue(order.removedEdges.isEmpty)
+        XCTAssertEqual(order.orderedBlockIDs, [0, 1, 2, 3, 4, 5])
+    }
+
     private struct PipelineResult {
         let blocks: [PdfLayoutBlock]
     }

@@ -240,6 +240,76 @@ final class PdfReadingOrderResolverTests: XCTestCase {
         assertExactConservation(result, blocks: blocks, context: "real PDFKit two-column")
     }
 
+    func testStaggeredBlocksSortDeterministicallyWithoutCycleViolation() {
+        // Previously triggered A < C < B < A under pairwise rowTolerance sorting.
+        let a = block(0, text: "A", x: 0.60, y: 0.10, width: 0.25, height: 0.10)
+        let b = block(1, text: "B", x: 0.30, y: 0.14, width: 0.25, height: 0.10)
+        let c = block(2, text: "C", x: 0.10, y: 0.18, width: 0.25, height: 0.10)
+        let layout = singleRegionLayout(blocks: [a, b, c])
+
+        let forward = PdfReadingOrderResolver.resolve(blocks: [a, b, c], layout: layout)
+        let reversed = PdfReadingOrderResolver.resolve(blocks: [c, b, a], layout: layout)
+        let rotated = PdfReadingOrderResolver.resolve(blocks: [b, c, a], layout: layout)
+
+        XCTAssertFalse(forward.usedFallback)
+        XCTAssertEqual(forward.orderedBlockIDs, reversed.orderedBlockIDs)
+        XCTAssertEqual(forward.orderedBlockIDs, rotated.orderedBlockIDs)
+        assertExactConservation(forward, blocks: [a, b, c], context: "staggered blocks")
+    }
+
+    func testPullQuoteInColumnPreservesColumnSequenceAndPrecedesFootnotes() {
+        let blocks = [
+            block(0, text: "COL0_A", x: 0.08, y: 0.10, width: 0.32, height: 0.08),
+            block(1, text: "QUOTE", x: 0.36, y: 0.30, width: 0.28, height: 0.06),
+            block(2, text: "COL1_A", x: 0.58, y: 0.10, width: 0.32, height: 0.08),
+            block(3, text: "COL1_B", x: 0.58, y: 0.30, width: 0.32, height: 0.08),
+            block(4, text: "FOOTNOTE", x: 0.08, y: 0.88, width: 0.50, height: 0.04)
+        ]
+        let leftRect = blocks[0].rect.union(blocks[1].rect)
+        let rightRect = blocks[2].rect.union(blocks[3].rect)
+        let bodyRect = leftRect.union(rightRect)
+        let layout = PdfPageRegionLayout(
+            regions: [
+                PdfLayoutRegion(
+                    id: 0,
+                    rect: bodyRect,
+                    kind: .columnar,
+                    columns: [
+                        PdfLayoutColumn(id: 0, rect: leftRect, blockIDs: [0, 1], confidence: 0.90),
+                        PdfLayoutColumn(id: 1, rect: rightRect, blockIDs: [2, 3], confidence: 0.90)
+                    ],
+                    primaryBlockIDs: [0, 1, 2, 3],
+                    sidebarBlockIDs: [],
+                    spanningBlockIDs: [],
+                    confidence: 0.90
+                ),
+                PdfLayoutRegion(
+                    id: 1,
+                    rect: blocks[4].rect,
+                    kind: .singleColumn,
+                    columns: [PdfLayoutColumn(id: 0, rect: blocks[4].rect, blockIDs: [4], confidence: 0.90)],
+                    primaryBlockIDs: [4],
+                    sidebarBlockIDs: [],
+                    spanningBlockIDs: [],
+                    confidence: 0.90
+                )
+            ],
+            primaryColumnCount: 2,
+            sidebarBlockIDs: [],
+            spanningBlockIDs: []
+        )
+
+        let result = PdfReadingOrderResolver.resolve(
+            blocks: blocks,
+            layout: layout,
+            hints: PdfReadingOrderHints(footnoteBlockIDs: [4], pullQuoteBlockIDs: [1])
+        )
+
+        XCTAssertFalse(result.usedFallback)
+        XCTAssertTrue(result.removedEdges.isEmpty)
+        XCTAssertEqual(result.orderedBlockIDs, [0, 2, 3, 1, 4])
+    }
+
     private struct PipelineResult {
         let fragments: [PdfLayoutFragment]
         let lines: [PdfLayoutLine]

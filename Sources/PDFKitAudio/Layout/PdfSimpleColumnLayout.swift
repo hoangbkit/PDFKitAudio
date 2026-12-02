@@ -50,25 +50,51 @@ enum PdfSimpleColumnLayout {
             previousBottom = max(previousBottom, line.rect.maxY)
         }
 
-        var prefix: [PdfLayoutLine] = []
-        var suffix: [PdfLayoutLine] = []
-        var lanes = Array(repeating: [PdfLayoutLine](), count: gutters.count + 1)
         let pairedLines = sorted.filter { $0.rect.minY >= bodyTop - 0.001 && $0.rect.maxY <= pairedBottom + 0.001 }
-        for line in sorted {
+        let aboveLines = sorted.filter { $0.rect.maxY < bodyTop + 0.001 }
+        let maximumLaneGap = max(0.045, normalGap * 1.5)
+
+        // Walk upward from bodyTop so only contiguous, non-spanning lane starts
+        // join their column. A spanning line, vertical break, or prefix element
+        // stops lane continuation so headers above a title never drop into lane 0.
+        var prefix: [PdfLayoutLine] = []
+        var leadingLaneLines = Array(repeating: [PdfLayoutLine](), count: gutters.count + 1)
+        var laneTops = Array(repeating: bodyTop, count: gutters.count + 1)
+        var hitPrefixBarrier = false
+        for line in aboveLines.reversed() {
+            let crosses = gutters.contains { line.rect.minX < $0.center && line.rect.maxX > $0.center }
             let lane = gutters.filter { line.rect.midX > $0.center }.count
-            if line.rect.maxY < bodyTop + 0.001 {
-                let continuesLane = pairedLines.contains { candidate in
-                    gutters.filter { candidate.rect.midX > $0.center }.count == lane
-                        && abs(candidate.rect.minX - line.rect.minX) <= 0.015
-                        && min(candidate.rect.height, line.rect.height) / max(candidate.rect.height, line.rect.height) >= 0.90
-                }
-                if continuesLane {
-                    lanes[lane].append(line)
-                } else {
-                    prefix.append(line)
-                }
-                continue
+            let contiguousWithLane = laneTops[lane] - line.rect.maxY <= maximumLaneGap
+            let continuesLane = !hitPrefixBarrier && !crosses && contiguousWithLane && pairedLines.contains { candidate in
+                gutters.filter { candidate.rect.midX > $0.center }.count == lane
+                    && abs(candidate.rect.minX - line.rect.minX) <= 0.015
+                    && min(candidate.rect.height, line.rect.height) / max(candidate.rect.height, line.rect.height) >= 0.90
             }
+            if continuesLane {
+                leadingLaneLines[lane].append(line)
+                laneTops[lane] = min(laneTops[lane], line.rect.minY)
+            } else {
+                prefix.append(line)
+                hitPrefixBarrier = true
+                for laneIndex in leadingLaneLines.indices {
+                    let sameRow = leadingLaneLines[laneIndex].filter {
+                        min($0.rect.maxY, line.rect.maxY) > max($0.rect.minY, line.rect.minY)
+                    }
+                    if !sameRow.isEmpty {
+                        prefix.append(contentsOf: sameRow)
+                        leadingLaneLines[laneIndex].removeAll { candidate in
+                            sameRow.contains(where: { $0.id == candidate.id })
+                        }
+                    }
+                }
+            }
+        }
+        prefix.sort(by: verticalOrder)
+
+        var suffix: [PdfLayoutLine] = []
+        var lanes = leadingLaneLines.map { Array($0.reversed()) }
+        for line in sorted where line.rect.maxY >= bodyTop + 0.001 {
+            let lane = gutters.filter { line.rect.midX > $0.center }.count
             if line.rect.minY > bodyBottom {
                 suffix.append(line)
                 continue

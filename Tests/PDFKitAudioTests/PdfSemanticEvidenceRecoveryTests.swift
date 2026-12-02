@@ -184,6 +184,23 @@ final class PdfSemanticEvidenceRecoveryTests: XCTestCase {
         XCTAssertEqual(Set([page, canonical]).count, 1)
     }
 
+    func testTextLinesHandlesUnicodeLineSeparatorsAndCRLFSourceBreaksSafely() throws {
+        let text = "\u{2028}First line\n\u{2029}Second line"
+        let lines = PdfSemanticPageEvidence.textLines(text)
+        XCTAssertEqual(lines.map(\.text), ["First line", "Second line"])
+        for line in lines {
+            XCTAssertEqual(try line.range.substring(in: text), line.text)
+        }
+
+        let crlfSource = "First paragraph.\r\n\r\nSecond paragraph."
+        let candidates = [
+            PdfSemanticLineCandidate(text: "First paragraph."),
+            PdfSemanticLineCandidate(text: "Second paragraph.")
+        ]
+        let marked = PdfSemanticLineCandidate.markingSourceBreaks(candidates, sourceText: crlfSource)
+        XCTAssertEqual(marked.map(\.explicitBreakBefore), [false, true])
+    }
+
     private func body(_ texts: [String]) -> [PdfSemanticLineCandidate] {
         texts.enumerated().map { index, text in
             .init(text: text, rect: CGRect(x: 0.12, y: 0.30 + CGFloat(index) * 0.025, width: 0.75, height: 0.02),

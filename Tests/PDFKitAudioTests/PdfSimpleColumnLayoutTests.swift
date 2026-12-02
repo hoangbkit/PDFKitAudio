@@ -64,6 +64,35 @@ final class PdfSimpleColumnLayoutTests: XCTestCase {
         XCTAssertEqual(orderedIDs(result), [0, 1, 2, 3, 4, 5])
     }
 
+    func testHeaderAboveTitleStaysInPrefixBeforeColumns() throws {
+        let header = line(0, "Running Header", x: 0.08, y: 0.03, width: 0.22)
+        let titleFragment = PdfLayoutFragment(
+            id: 1, text: "Document Title",
+            rect: CGRect(x: 0.08, y: 0.07, width: 0.30, height: 0.030),
+            source: .native, confidence: 1, sourceOrder: 1
+        )
+        let title = PdfLayoutLine(
+            id: 1, fragments: [titleFragment], text: "Document Title",
+            rect: titleFragment.rect, writingDirection: .leftToRight, sourceOrder: 1
+        )
+        let body = (0..<3).flatMap { row in
+            [line(row * 2 + 2, "Left sentence \(row).", x: 0.08, y: 0.14 + CGFloat(row) * 0.04, width: 0.30),
+             line(row * 2 + 3, "Right sentence \(row).", x: 0.60, y: 0.14 + CGFloat(row) * 0.04, width: 0.30)]
+        }
+        let result = try XCTUnwrap(PdfSimpleColumnLayout.resolve(lines: [header, title] + body))
+        XCTAssertEqual(orderedIDs(result), [0, 1, 2, 4, 6, 3, 5, 7])
+    }
+
+    func testTopSpanningLineStaysInPrefixForRTLColumns() throws {
+        let topSpan = line(0, "عنوان يمتد عبر العمودين.", x: 0.08, y: 0.09, width: 0.72, direction: .rightToLeft)
+        let body = (0..<3).flatMap { row in
+            [line(row * 2 + 1, "عمود أيسر.", x: 0.08, y: 0.14 + CGFloat(row) * 0.04, width: 0.30, direction: .rightToLeft),
+             line(row * 2 + 2, "عمود أيمن.", x: 0.60, y: 0.14 + CGFloat(row) * 0.04, width: 0.30, direction: .rightToLeft)]
+        }
+        let result = try XCTUnwrap(PdfSimpleColumnLayout.resolve(lines: [topSpan] + body))
+        XCTAssertEqual(orderedIDs(result), [0, 2, 4, 6, 1, 3, 5])
+    }
+
     private func orderedIDs(_ result: PdfSimpleColumnLayout.Result) -> [Int] {
         result.readingOrder.orderedBlockIDs.flatMap { id in
             result.blocks.first { $0.id == id }!.lines.map(\.id)

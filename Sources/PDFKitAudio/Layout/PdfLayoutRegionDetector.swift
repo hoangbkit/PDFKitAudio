@@ -78,55 +78,87 @@ enum PdfLayoutRegionDetector {
             .sorted(by: stableBlockOrder)
 
         guard !spanning.isEmpty else {
-            return regionForBand(
+            return regionForBlocks(
                 id: 0,
-                blocks: blocks,
-                sidebarIDs: sidebarIDs,
-                verticalRange: 0...1
+                members: blocks,
+                sidebarIDs: sidebarIDs
             ).map { [$0] } ?? []
         }
 
         let nonSpanning = blocks.filter { !spanningIDs.contains($0.id) }
-        var regions: [PdfLayoutRegion] = []
-        var cursor: CGFloat = 0
+        var bandSlots = Array(repeating: [PdfLayoutBlock](), count: spanning.count + 1)
+        var spanCompanionIDs = Array(repeating: [Int](), count: spanning.count)
 
-        for span in spanning {
-            let bandEnd = max(cursor, min(1, span.rect.minY))
-            if bandEnd - cursor > 0.000_5,
-               let region = regionForBand(
-                    id: regions.count,
-                    blocks: nonSpanning,
-                    sidebarIDs: sidebarIDs,
-                    verticalRange: cursor...bandEnd
-               ) {
+        // Partition every non-spanning block into exactly one band or spanning
+        // region so blocks sharing a baseline or overlapping a spanning element
+        // can never fall into a vertical dead zone and force a page fallback.
+        for block in nonSpanning {
+            if sidebarIDs.contains(block.id) {
+                if let bestSpanIndex = spanning.indices
+                    .filter({ verticalOverlap(block.rect, spanning[$0].rect) > 0 })
+                    .max(by: {
+                        let lhsOverlap = verticalOverlap(block.rect, spanning[$0].rect)
+                        let rhsOverlap = verticalOverlap(block.rect, spanning[$1].rect)
+                        if lhsOverlap != rhsOverlap { return lhsOverlap < rhsOverlap }
+                        return $0 > $1
+                    }) {
+                    spanCompanionIDs[bestSpanIndex].append(block.id)
+                    continue
+                }
+            }
+
+            var slotIndex = spanning.count
+            var attachedToSpan = false
+            for (index, span) in spanning.enumerated() {
+                if block.rect.midY < span.rect.minY {
+                    slotIndex = index
+                    break
+                }
+                if block.rect.midY <= span.rect.maxY {
+                    if verticalOverlap(block.rect, span.rect) >= block.rect.height * 0.5 {
+                        spanCompanionIDs[index].append(block.id)
+                        attachedToSpan = true
+                    } else {
+                        let above = max(0, span.rect.minY - block.rect.minY)
+                        let below = max(0, block.rect.maxY - span.rect.maxY)
+                        slotIndex = above >= below ? index : index + 1
+                    }
+                    break
+                }
+            }
+            if !attachedToSpan {
+                bandSlots[slotIndex].append(block)
+            }
+        }
+
+        var regions: [PdfLayoutRegion] = []
+        for (index, span) in spanning.enumerated() {
+            if let region = regionForBlocks(
+                id: regions.count,
+                members: bandSlots[index],
+                sidebarIDs: sidebarIDs
+            ) {
                 regions.append(region)
             }
 
-            let sidebars = blocks
-                .filter { sidebarIDs.contains($0.id) && verticalOverlap($0.rect, span.rect) > 0 }
-                .map(\.id)
-                .sorted()
             regions.append(PdfLayoutRegion(
                 id: regions.count,
                 rect: span.rect,
                 kind: .spanning,
                 columns: [],
                 primaryBlockIDs: [],
-                sidebarBlockIDs: sidebars,
+                sidebarBlockIDs: spanCompanionIDs[index].sorted(),
                 spanningBlockIDs: [span.id],
                 confidence: 0.92
             ))
-            cursor = max(cursor, min(1, span.rect.maxY))
         }
 
-        if cursor < 1,
-           let region = regionForBand(
-                id: regions.count,
-                blocks: nonSpanning,
-                sidebarIDs: sidebarIDs,
-                verticalRange: cursor...1
-           ) {
-            regions.append(region)
+        if let trailing = regionForBlocks(
+            id: regions.count,
+            members: bandSlots[spanning.count],
+            sidebarIDs: sidebarIDs
+        ) {
+            regions.append(trailing)
         }
 
         return regions.enumerated().map { index, region in
@@ -143,17 +175,11 @@ enum PdfLayoutRegionDetector {
         }
     }
 
-    private static func regionForBand(
+    private static func regionForBlocks(
         id: Int,
-        blocks: [PdfLayoutBlock],
-        sidebarIDs: Set<Int>,
-        verticalRange: ClosedRange<CGFloat>
+        members: [PdfLayoutBlock],
+        sidebarIDs: Set<Int>
     ) -> PdfLayoutRegion? {
-        let epsilon: CGFloat = 0.002
-        let members = blocks.filter { block in
-            block.rect.midY >= verticalRange.lowerBound - epsilon
-                && block.rect.midY <= verticalRange.upperBound + epsilon
-        }
         guard !members.isEmpty else { return nil }
 
         let sidebarBlocks = members.filter { sidebarIDs.contains($0.id) }
@@ -219,9 +245,9 @@ enum PdfLayoutRegionDetector {
     private static func clusterLanes(_ blocks: [PdfLayoutBlock]) -> [LaneCluster] {
         guard !blocks.isEmpty else { return [] }
         let ordered = blocks.sorted {
-            if abs($0.rect.minX - $1.rect.minX) > 0.000_001 {
-                return $0.rect.minX < $1.rect.minX
-            }
+            let lhsX = ($0.rect.minX * 1_000_000).rounded()
+            let rhsX = ($1.rect.minX * 1_000_000).rounded()
+            if lhsX != rhsX { return lhsX < rhsX }
             return stableBlockOrder($0, $1)
         }
         let medianWidth = median(ordered.map { $0.rect.width })
@@ -443,12 +469,12 @@ enum PdfLayoutRegionDetector {
     }
 
     private static func stableBlockOrder(_ lhs: PdfLayoutBlock, _ rhs: PdfLayoutBlock) -> Bool {
-        if abs(lhs.rect.minY - rhs.rect.minY) > 0.000_001 {
-            return lhs.rect.minY < rhs.rect.minY
-        }
-        if abs(lhs.rect.minX - rhs.rect.minX) > 0.000_001 {
-            return lhs.rect.minX < rhs.rect.minX
-        }
+        let lhsY = (lhs.rect.minY * 1_000_000).rounded()
+        let rhsY = (rhs.rect.minY * 1_000_000).rounded()
+        if lhsY != rhsY { return lhsY < rhsY }
+        let lhsX = (lhs.rect.minX * 1_000_000).rounded()
+        let rhsX = (rhs.rect.minX * 1_000_000).rounded()
+        if lhsX != rhsX { return lhsX < rhsX }
         return lhs.sourceOrder < rhs.sourceOrder
     }
 

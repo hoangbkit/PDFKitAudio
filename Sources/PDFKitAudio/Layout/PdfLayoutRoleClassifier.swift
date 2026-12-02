@@ -69,7 +69,7 @@ enum PdfLayoutRoleClassifier {
         }
         let headingEdges = assignments.filter { $0.role == .heading && $0.confidence >= 0.80 }.compactMap { assignment -> PdfReadingOrderEdge? in
             guard let heading = valid.first(where: { $0.id == assignment.blockID }),
-                  let next = valid.filter({ $0.id != heading.id && $0.rect.minY >= heading.rect.maxY - 0.005 }).sorted(by: stableBlockOrder).first else { return nil }
+                  let next = nextBlockAfterHeading(heading, in: valid, layout: layout) else { return nil }
             return PdfReadingOrderEdge(fromBlockID: heading.id, toBlockID: next.id, confidence: min(0.90, assignment.confidence), reason: .semanticHint)
         }
 
@@ -340,9 +340,62 @@ enum PdfLayoutRoleClassifier {
         return (before, after)
     }
 
+    private static func nextBlockAfterHeading(
+        _ heading: PdfLayoutBlock,
+        in blocks: [PdfLayoutBlock],
+        layout: PdfPageRegionLayout
+    ) -> PdfLayoutBlock? {
+        let below = blocks.filter {
+            $0.id != heading.id && $0.rect.minY >= heading.rect.maxY - 0.005
+        }
+        guard !below.isEmpty else { return nil }
+
+        // A heading inside a multi-column lane must only link to the next block
+        // in that same column; linking across columns creates backward cycles.
+        for region in layout.regions where region.kind == .columnar {
+            if let column = region.columns.first(where: { $0.blockIDs.contains(heading.id) }) {
+                let columnIDs = Set(column.blockIDs)
+                return below
+                    .filter { columnIDs.contains($0.id) }
+                    .sorted(by: stableBlockOrder)
+                    .first
+            }
+        }
+
+        let sidebarIDs = Set(layout.sidebarBlockIDs)
+        if sidebarIDs.contains(heading.id) {
+            return below
+                .filter {
+                    sidebarIDs.contains($0.id)
+                        && min($0.rect.maxX, heading.rect.maxX) > max($0.rect.minX, heading.rect.minX)
+                }
+                .sorted(by: stableBlockOrder)
+                .first
+        }
+
+        let overlapping = below.filter {
+            !sidebarIDs.contains($0.id)
+                && min($0.rect.maxX, heading.rect.maxX) > max($0.rect.minX, heading.rect.minX)
+        }
+        if let match = overlapping.sorted(by: stableBlockOrder).first {
+            return match
+        }
+        if layout.spanningBlockIDs.contains(heading.id) {
+            return below
+                .filter { !sidebarIDs.contains($0.id) }
+                .sorted(by: stableBlockOrder)
+                .first
+        }
+        return nil
+    }
+
     private static func stableBlockOrder(_ a: PdfLayoutBlock, _ b: PdfLayoutBlock) -> Bool {
-        if abs(a.rect.minY - b.rect.minY) > 0.000_001 { return a.rect.minY < b.rect.minY }
-        if abs(a.rect.minX - b.rect.minX) > 0.000_001 { return a.rect.minX < b.rect.minX }
+        let ay = (a.rect.minY * 1_000_000).rounded()
+        let by = (b.rect.minY * 1_000_000).rounded()
+        if ay != by { return ay < by }
+        let ax = (a.rect.minX * 1_000_000).rounded()
+        let bx = (b.rect.minX * 1_000_000).rounded()
+        if ax != bx { return ax < bx }
         if a.sourceOrder != b.sourceOrder { return a.sourceOrder < b.sourceOrder }
         return a.id < b.id
     }

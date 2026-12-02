@@ -60,7 +60,7 @@ enum PdfReadingOrderResolver {
         }
 
         var graphEdges: [PdfReadingOrderEdge] = []
-        var regionSequences: [[Int]] = []
+        var regionEntries: [(region: PdfLayoutRegion, sequence: [Int])] = []
         var alreadySequenced: Set<Int> = []
 
         for region in layout.regions.sorted(by: stableRegionOrder) {
@@ -73,7 +73,7 @@ enum PdfReadingOrderResolver {
                 edges: &graphEdges
             )
             guard !sequence.isEmpty else { continue }
-            regionSequences.append(sequence)
+            regionEntries.append((region: region, sequence: sequence))
             alreadySequenced.formUnion(sequence)
         }
 
@@ -87,9 +87,9 @@ enum PdfReadingOrderResolver {
             )
         }
 
-        for index in 0..<(max(0, regionSequences.count - 1)) {
-            guard let from = regionSequences[index].last,
-                  let to = regionSequences[index + 1].first else {
+        for index in 0..<(max(0, regionEntries.count - 1)) {
+            guard let from = regionEntries[index].sequence.last,
+                  let to = regionEntries[index + 1].sequence.first else {
                 continue
             }
             graphEdges.append(edge(
@@ -98,6 +98,70 @@ enum PdfReadingOrderResolver {
                 confidence: 0.97,
                 reason: .regionSequence
             ))
+        }
+
+        // Move callouts to the end of their enclosing narrative region before
+        // adding footnote/caption/semantic edges. Bridge predecessor->successor
+        // links first so removing a callout never severs column or region chains.
+        let pullQuoteIDs = hints.pullQuoteBlockIDs
+            .intersection(allIDs)
+            .subtracting(hints.footnoteBlockIDs)
+        for quoteID in pullQuoteIDs.sorted() {
+            guard let quote = blockByID[quoteID] else { continue }
+            let enclosing = layout.regions.filter {
+                $0.rect.minY <= quote.rect.midY && $0.rect.maxY >= quote.rect.midY
+            }
+            var primaryIDs = Set(enclosing.flatMap(\.primaryBlockIDs))
+            let isolatedToWholePage = primaryIDs.subtracting(pullQuoteIDs).isEmpty
+            // A vertically isolated quote can itself be a region. In that case
+            // the page's narrative is the conservative enclosing region.
+            if isolatedToWholePage {
+                primaryIDs = allIDs
+            }
+            primaryIDs.subtract(pullQuoteIDs)
+            primaryIDs.subtract(hints.footnoteBlockIDs)
+
+            let incoming = graphEdges.filter { $0.toBlockID == quoteID }
+            let outgoing = graphEdges.filter { $0.fromBlockID == quoteID }
+            graphEdges.removeAll { $0.fromBlockID == quoteID || $0.toBlockID == quoteID }
+            for inEdge in incoming {
+                for outEdge in outgoing where inEdge.fromBlockID != outEdge.toBlockID {
+                    let bridgedReason: PdfReadingOrderEdgeReason
+                    if inEdge.reason == .regionSequence || outEdge.reason == .regionSequence {
+                        bridgedReason = .regionSequence
+                    } else if inEdge.reason == .columnSequence || outEdge.reason == .columnSequence {
+                        bridgedReason = .columnSequence
+                    } else {
+                        bridgedReason = inEdge.reason
+                    }
+                    graphEdges.append(edge(
+                        from: inEdge.fromBlockID,
+                        to: outEdge.toBlockID,
+                        confidence: min(inEdge.confidence, outEdge.confidence),
+                        reason: bridgedReason
+                    ))
+                }
+            }
+
+            for bodyID in primaryIDs.sorted() {
+                graphEdges.append(edge(from: bodyID, to: quoteID, confidence: 0.98, reason: .sidebarAttachment))
+            }
+
+            if !isolatedToWholePage {
+                let enclosingIDs = Set(enclosing.map(\.id))
+                if let lastEnclosingIndex = regionEntries.lastIndex(where: { enclosingIDs.contains($0.region.id) }),
+                   lastEnclosingIndex + 1 < regionEntries.count,
+                   let nextRegionFirst = regionEntries[lastEnclosingIndex + 1].sequence.first(where: {
+                       !pullQuoteIDs.contains($0) && !hints.footnoteBlockIDs.contains($0) && !primaryIDs.contains($0)
+                   }) {
+                    graphEdges.append(edge(
+                        from: quoteID,
+                        to: nextRegionFirst,
+                        confidence: 0.96,
+                        reason: .regionSequence
+                    ))
+                }
+            }
         }
 
         appendFootnoteEdges(
@@ -111,26 +175,6 @@ enum PdfReadingOrderResolver {
             validIDs: allIDs,
             edges: &graphEdges
         )
-        // Move callouts to the end of their enclosing narrative region before
-        // adding semantic edges. Remove their geometric links to avoid cycles.
-        for quoteID in hints.pullQuoteBlockIDs.intersection(allIDs) {
-            guard let quote = blockByID[quoteID] else { continue }
-            let enclosing = layout.regions.filter {
-                $0.rect.minY <= quote.rect.midY && $0.rect.maxY >= quote.rect.midY
-            }
-            var primaryIDs = Set(enclosing.flatMap(\.primaryBlockIDs))
-            // A vertically isolated quote can itself be a region. In that case
-            // the page's narrative is the conservative enclosing region.
-            if primaryIDs.subtracting(hints.pullQuoteBlockIDs).isEmpty {
-                primaryIDs = allIDs
-            }
-            primaryIDs.subtract(hints.pullQuoteBlockIDs)
-            primaryIDs.subtract(hints.footnoteBlockIDs)
-            graphEdges.removeAll { $0.fromBlockID == quoteID || $0.toBlockID == quoteID }
-            for bodyID in primaryIDs {
-                graphEdges.append(edge(from: bodyID, to: quoteID, confidence: 0.98, reason: .sidebarAttachment))
-            }
-        }
         for hint in hints.additionalPrecedence where
             hint.fromBlockID != hint.toBlockID
                 && allIDs.contains(hint.fromBlockID)
@@ -550,15 +594,24 @@ enum PdfReadingOrderResolver {
             outgoing[edge.fromBlockID, default: []].append(edge)
         }
 
+        let geometricRank = Dictionary(
+            uniqueKeysWithValues: stableSorted(
+                nodeIDs.compactMap { blockByID[$0] },
+                direction: direction
+            ).enumerated().map { ($0.element.id, $0.offset) }
+        )
+
         var ready = nodeIDs.filter { indegree[$0, default: 0] == 0 }
         var ordered: [Int] = []
         ordered.reserveCapacity(nodeIDs.count)
 
         while !ready.isEmpty {
-            let next = ready.sorted {
-                guard let lhs = blockByID[$0], let rhs = blockByID[$1] else { return $0 < $1 }
-                return stableBlockOrder(lhs, rhs, direction: direction)
-            }.first!
+            let next = ready.min { lhs, rhs in
+                let lhsRank = geometricRank[lhs] ?? Int.max
+                let rhsRank = geometricRank[rhs] ?? Int.max
+                if lhsRank != rhsRank { return lhsRank < rhsRank }
+                return lhs < rhs
+            }!
             ready.remove(next)
             ordered.append(next)
 
@@ -615,7 +668,7 @@ enum PdfReadingOrderResolver {
     }
 
     private static func stableRegionOrder(_ lhs: PdfLayoutRegion, _ rhs: PdfLayoutRegion) -> Bool {
-        if abs(lhs.rect.minY - rhs.rect.minY) > 0.000_001 {
+        if lhs.rect.minY != rhs.rect.minY {
             return lhs.rect.minY < rhs.rect.minY
         }
         return lhs.id < rhs.id
@@ -625,24 +678,58 @@ enum PdfReadingOrderResolver {
         _ blocks: [PdfLayoutBlock],
         direction: PdfLayoutWritingDirection
     ) -> [PdfLayoutBlock] {
-        blocks.sorted { stableBlockOrder($0, $1, direction: direction) }
+        guard blocks.count > 1 else { return blocks }
+        // Sort strictly by minY (strict weak ordering), group visual rows
+        // deterministically, then sort each row horizontally so sorting never
+        // relies on a non-transitive pairwise row tolerance.
+        let byVertical = blocks.sorted { strictVerticalOrder($0, $1, direction: direction) }
+        var rows: [[PdfLayoutBlock]] = []
+        var rowAnchorMinY: CGFloat = 0
+        var rowMinimumHeight: CGFloat = 0
+
+        for block in byVertical {
+            if rows.isEmpty {
+                rows.append([block])
+                rowAnchorMinY = block.rect.minY
+                rowMinimumHeight = block.rect.height
+                continue
+            }
+            let rowTolerance = max(0.012, min(rowMinimumHeight, block.rect.height) * 0.50)
+            if block.rect.minY - rowAnchorMinY <= rowTolerance {
+                rows[rows.count - 1].append(block)
+                rowMinimumHeight = min(rowMinimumHeight, block.rect.height)
+            } else {
+                rows.append([block])
+                rowAnchorMinY = block.rect.minY
+                rowMinimumHeight = block.rect.height
+            }
+        }
+
+        return rows.flatMap { row in
+            row.sorted { strictHorizontalOrder($0, $1, direction: direction) }
+        }
     }
 
-    private static func stableBlockOrder(
+    private static func strictVerticalOrder(
         _ lhs: PdfLayoutBlock,
         _ rhs: PdfLayoutBlock,
         direction: PdfLayoutWritingDirection
     ) -> Bool {
-        let rowTolerance = max(0.012, min(lhs.rect.height, rhs.rect.height) * 0.50)
-        if abs(lhs.rect.minY - rhs.rect.minY) > rowTolerance {
-            return lhs.rect.minY < rhs.rect.minY
+        if lhs.rect.minY != rhs.rect.minY { return lhs.rect.minY < rhs.rect.minY }
+        return strictHorizontalOrder(lhs, rhs, direction: direction)
+    }
+
+    private static func strictHorizontalOrder(
+        _ lhs: PdfLayoutBlock,
+        _ rhs: PdfLayoutBlock,
+        direction: PdfLayoutWritingDirection
+    ) -> Bool {
+        if lhs.rect.minX != rhs.rect.minX {
+            return direction == .rightToLeft
+                ? lhs.rect.minX > rhs.rect.minX
+                : lhs.rect.minX < rhs.rect.minX
         }
-        if abs(lhs.rect.minX - rhs.rect.minX) > 0.000_001 {
-            if direction == .rightToLeft {
-                return lhs.rect.minX > rhs.rect.minX
-            }
-            return lhs.rect.minX < rhs.rect.minX
-        }
+        if lhs.rect.minY != rhs.rect.minY { return lhs.rect.minY < rhs.rect.minY }
         if lhs.sourceOrder != rhs.sourceOrder { return lhs.sourceOrder < rhs.sourceOrder }
         return lhs.id < rhs.id
     }

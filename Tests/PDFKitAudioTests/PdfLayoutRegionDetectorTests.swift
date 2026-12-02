@@ -218,6 +218,31 @@ final class PdfLayoutRegionDetectorTests: XCTestCase {
         XCTAssertEqual(layout.regions.first?.columns.count, 2)
     }
 
+    func testNonSpanningBlockSharingSpanningBaselineIsConservedWithoutFallback() {
+        let fragments = [
+            fragment("SPANNING REPORT TITLE ACROSS COLUMNS", id: 0, x: 0.08, y: 0.05, width: 0.64, height: 0.035),
+            fragment("2026", id: 1, x: 0.86, y: 0.052, width: 0.06, height: 0.03),
+            fragment("LEFT ONE", id: 2, x: 0.08, y: 0.20, width: 0.34, height: 0.035),
+            fragment("RIGHT ONE", id: 3, x: 0.58, y: 0.20, width: 0.34, height: 0.035),
+            fragment("LEFT TWO", id: 4, x: 0.08, y: 0.34, width: 0.34, height: 0.035),
+            fragment("RIGHT TWO", id: 5, x: 0.58, y: 0.34, width: 0.34, height: 0.035)
+        ]
+        let lines = PdfLayoutLineBuilder.build(fragments: fragments)
+        let blocks = PdfLayoutBlockBuilder.build(lines: lines)
+        let layout = PdfLayoutRegionDetector.segment(blocks: blocks)
+
+        XCTAssertEqual(blocks.count, 6)
+        XCTAssertEqual(layout.spanningBlockIDs.count, 1)
+        let assignedIDs = Set(layout.regions.flatMap {
+            $0.primaryBlockIDs + $0.sidebarBlockIDs + $0.spanningBlockIDs
+        })
+        XCTAssertEqual(assignedIDs, Set(blocks.map(\.id)))
+
+        let order = PdfReadingOrderResolver.resolve(blocks: blocks, layout: layout)
+        XCTAssertFalse(order.usedFallback)
+        XCTAssertEqual(order.orderedBlockIDs.count, blocks.count)
+    }
+
     private struct PipelineResult {
         let fragments: [PdfLayoutFragment]
         let lines: [PdfLayoutLine]
