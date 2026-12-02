@@ -164,10 +164,9 @@ enum PdfPositionedTextExtractor {
             lines = selection.selectionsByLine()
         }
         // Paragraph repair only inserts whitespace into exactly matching text;
-        // it does not skip layout extraction or change source order. The strict
-        // typographic-fit check belongs to the extraction shortcut above, not
-        // here: ordinary font metric rounding can otherwise veto a whole page.
-        guard page.rotation == 0, lines.count >= 2 else { return text }
+        // it does not skip layout extraction or change source order. Normalized
+        // page geometry already accounts for orthogonal page rotation.
+        guard lines.count >= 2 else { return text }
         let texts = lines.map { $0.string ?? "" }
         let rects = lines.map { selection -> CGRect in
             // A disjoint selection can span unrelated regions. It is a local
@@ -187,7 +186,7 @@ enum PdfPositionedTextExtractor {
 
     /// Reuses captured selections, without another extraction or glyph scan.
     static func semanticCandidates(page: PDFPage, lineSelections: [PDFSelection]?) -> [PdfSemanticLineCandidate] {
-        guard page.rotation == 0, let lineSelections else { return [] }
+        guard let lineSelections else { return [] }
         return lineSelections.compactMap { selection in
             guard let raw = selection.string else { return nil }
             let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -361,6 +360,15 @@ enum PdfPositionedTextExtractor {
         let rect: CGRect
     }
 
+    static func utf16Step(in units: [UInt16], at offset: Int) -> Int {
+        guard offset >= 0, offset + 1 < units.count,
+              UTF16.isLeadSurrogate(units[offset]),
+              UTF16.isTrailSurrogate(units[offset + 1]) else {
+            return 1
+        }
+        return 2
+    }
+
     private static func nativeGlyphs(
         in range: NSRange,
         page: PDFPage
@@ -372,17 +380,52 @@ enum PdfPositionedTextExtractor {
         var glyphs: [NativeGlyph] = []
         glyphs.reserveCapacity(range.length)
 
-        for characterIndex in range.location..<upperBound {
+        // Probe the whole range's UTF-16 code units once so surrogate pairs
+        // advance as one 2-unit glyph and never split across column fragments.
+        let utf16Units: [UInt16]? = page.selection(for: range)?.string.flatMap { value in
+            let units = Array(value.utf16)
+            return units.count == range.length ? units : nil
+        }
+
+        var characterIndex = range.location
+        while characterIndex < upperBound {
+            let localOffset = characterIndex - range.location
+            var step = utf16Units.map { utf16Step(in: $0, at: localOffset) } ?? 1
+
             // PDFKit characterBounds indexes can diverge from selection/string
             // UTF-16 indexes at synthesized spaces/newlines. Keep geometry in
             // the same coordinate system as the ranges we will split.
-            guard let selection = page.selection(for: NSRange(location: characterIndex, length: 1)),
+            var selection = page.selection(for: NSRange(location: characterIndex, length: step))
+            if step == 1, characterIndex + 1 < upperBound {
+                let needsPairCheck: Bool
+                if let probe = selection?.string {
+                    needsPairCheck = probe.utf16.count == 1
+                        && probe.utf16.first.map(UTF16.isLeadSurrogate) == true
+                } else {
+                    needsPairCheck = true
+                }
+                if needsPairCheck,
+                   let paired = page.selection(for: NSRange(location: characterIndex, length: 2)),
+                   let pairedString = paired.string,
+                   pairedString.utf16.count == 2,
+                   let first = pairedString.utf16.first,
+                   UTF16.isLeadSurrogate(first),
+                   UTF16.isTrailSurrogate(pairedString.utf16[pairedString.utf16.index(after: pairedString.utf16.startIndex)]) {
+                    step = 2
+                    selection = paired
+                }
+            }
+
+            let currentIndex = characterIndex
+            characterIndex += step
+
+            guard let selection,
                   let unit = selection.string,
                   !unit.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
             let rawBounds = selection.bounds(for: page)
             let rect = PdfLayoutGeometry.normalizedPageRect(rawBounds, page: page)
             guard rect.width > 0, rect.height > 0 else { continue }
-            glyphs.append(NativeGlyph(characterIndex: characterIndex, rect: rect))
+            glyphs.append(NativeGlyph(characterIndex: currentIndex, rect: rect))
         }
         return glyphs
     }
@@ -605,10 +648,12 @@ enum PdfPositionedTextExtractor {
         ) { value, range, _ in
             guard let hints = platformFontHints(from: value) else { return }
             sawFont = true
-            sizes.append(hints.size)
-            let run = (attributedString.string as NSString).substring(with: range)
-            let weight = run.unicodeScalars.filter { !CharacterSet.whitespacesAndNewlines.contains($0) }.count
-            if weight > 0 { weightedSizes.append((hints.size, weight)) }
+            if hints.size.isFinite && hints.size > 0 {
+                sizes.append(hints.size)
+                let run = (attributedString.string as NSString).substring(with: range)
+                let weight = run.unicodeScalars.filter { !CharacterSet.whitespacesAndNewlines.contains($0) }.count
+                if weight > 0 { weightedSizes.append((hints.size, weight)) }
+            }
             sawBold = sawBold || hints.isBold
             sawItalic = sawItalic || hints.isItalic
         }

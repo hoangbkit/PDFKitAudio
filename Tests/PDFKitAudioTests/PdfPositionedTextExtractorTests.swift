@@ -235,6 +235,58 @@ final class PdfPositionedTextExtractorTests: XCTestCase {
         XCTAssertEqual(native.height, vision.height, accuracy: 0.000_001)
     }
 
+    func testSemanticCandidatesPreserveGeometryOnRotatedPage() throws {
+        guard let fixture = TestLayoutFixtureCatalog.byName["rotated-page-90"] else {
+            return XCTFail("Missing fixture")
+        }
+        let document = try makeDocument(fixture)
+        guard let page = document.page(at: 0) else { return XCTFail("Missing page") }
+
+        var capturedLines: [PDFSelection]?
+        _ = PdfPositionedTextExtractor.nativeFragments(page: page, paragraphLines: { capturedLines = $0 })
+        let candidates = PdfPositionedTextExtractor.semanticCandidates(page: page, lineSelections: capturedLines)
+
+        XCTAssertFalse(candidates.isEmpty)
+        XCTAssertTrue(candidates.contains { candidate in
+            guard let rect = candidate.rect else { return false }
+            return rect.width > 0 && rect.height > 0 && rect.minX >= 0 && rect.maxX <= 1
+                && rect.minY >= 0 && rect.maxY <= 1
+        })
+    }
+
+    func testColumnSplitPreservesNonBMPSurrogatePairs() throws {
+        let units = Array("A𝑥😀B".utf16)
+        XCTAssertEqual(PdfPositionedTextExtractor.utf16Step(in: units, at: 0), 1) // 'A'
+        XCTAssertEqual(PdfPositionedTextExtractor.utf16Step(in: units, at: 1), 2) // '𝑥' (surrogate pair)
+        XCTAssertEqual(PdfPositionedTextExtractor.utf16Step(in: units, at: 3), 2) // '😀' (surrogate pair)
+        XCTAssertEqual(PdfPositionedTextExtractor.utf16Step(in: units, at: 5), 1) // 'B'
+
+        let fixture = TestLayoutFixture(
+            name: "two-column-non-bmp",
+            category: "columns",
+            support: .supported,
+            pages: [.init(boxes: [
+                .init("L1", text: "Left column 𝑥 value alpha.", x: 0.08, y: 0.14, width: 0.34, height: 0.04, fontSize: 12),
+                .init("R1", text: "Right column 𝑦 value beta.", x: 0.58, y: 0.14, width: 0.34, height: 0.04, fontSize: 12),
+                .init("L2", text: "Left column 𝛼 value gamma.", x: 0.08, y: 0.22, width: 0.34, height: 0.04, fontSize: 12),
+                .init("R2", text: "Right column 𝛽 value delta.", x: 0.58, y: 0.22, width: 0.34, height: 0.04, fontSize: 12)
+            ])],
+            expectedMarkerOrder: [],
+            notes: "Verify glyph gap splitting preserves UTF-16 surrogate pairs"
+        )
+        let document = try makeDocument(fixture)
+        guard let page = document.page(at: 0) else { return XCTFail("Missing page") }
+
+        let fragments = PdfPositionedTextExtractor.nativeFragments(page: page)
+        let joined = fragments.map(\.text).joined(separator: " ")
+        let raw = page.string ?? ""
+        for scalar in raw.unicodeScalars where scalar.value > 0xFFFF {
+            XCTAssertTrue(joined.unicodeScalars.contains(scalar))
+        }
+        XCTAssertTrue(fragments.contains { $0.text.contains("Left column") && !$0.text.contains("Right column") })
+        XCTAssertTrue(fragments.contains { $0.text.contains("Right column") && !$0.text.contains("Left column") })
+    }
+
     private func makeDocument(_ fixture: TestLayoutFixture) throws -> PDFDocument {
         let data = try TestPDFBuilder.layoutPDF(fixture)
         return try XCTUnwrap(PDFDocument(data: data))

@@ -148,7 +148,8 @@ enum PdfSemanticParagraphReconstructor {
 
         func body(_ index: Int) -> Bool {
             guard let profile = profiles[lines[index].lane], profile.supportsProse,
-                  valid(lines[index].rect), !headings.contains(index), !paginationIndexes.contains(index),
+                  valid(lines[index].entryRect), valid(lines[index].exitRect),
+                  !headings.contains(index), !paginationIndexes.contains(index),
                   !repeatedMarkers.contains(index), !looksLikeCode(texts[index]),
                   !looksLikeFormula(texts[index]), !hasBullet(texts[index]) else { return false }
             if let size = lines[index].fontSize, let typical = profile.fontSize,
@@ -412,32 +413,41 @@ enum PdfSemanticParagraphReconstructor {
     private static func profile(lines: [PdfSemanticPageEvidence.Line], texts: [String], indexes: [Int],
                                 excluding markers: Set<Int>) -> Profile {
         let eligible = indexes.filter {
-            guard valid(lines[$0].rect), !markers.contains($0), !looksLikeCode(texts[$0]),
+            guard valid(lines[$0].entryRect), valid(lines[$0].exitRect), !markers.contains($0), !looksLikeCode(texts[$0]),
                   !looksLikeFormula(texts[$0]), !hasBullet(texts[$0]) else { return false }
             switch lines[$0].role {
             case .body, .unknown, .heading: return true
             default: return false
             }
         }
-        let height = median(eligible.compactMap { lines[$0].rect?.height }) ?? 0
+        let sampleRects: [CGRect] = eligible.flatMap { index -> [CGRect] in
+            let line = lines[index]
+            if let rect = line.rect { return [rect] }
+            return [line.leadingRect, line.trailingRect].compactMap { $0 }
+        }
+        let height = median(sampleRects.map(\.height)) ?? 0
         let font = median(eligible.compactMap { lines[$0].fontSize })
         let direction = PdfLayoutLineBuilder.writingDirection(for: indexes.map { texts[$0] })
         func leading(_ rect: CGRect) -> CGFloat { direction == .rightToLeft ? -rect.maxX : rect.minX }
-        let edges = eligible.compactMap { lines[$0].rect }.map(leading)
+        let edges = sampleRects.map(leading)
         let tolerance = max(0.001, height * 0.20)
         let margin = dominant(edges, tolerance: tolerance)
-        let widths = eligible.compactMap { lines[$0].rect?.width }.sorted()
+        let widths = sampleRects.map(\.width).sorted()
         let width = widths.isEmpty ? 0 : widths[min(widths.count - 1, widths.count * 4 / 5)]
         func ordinaryTypography(_ index: Int) -> Bool {
             if let size = lines[index].fontSize, let font {
                 return min(size, font) > 0 && max(size, font) / min(size, font) < 1.28
             }
-            guard let rect = lines[index].rect else { return false }
-            return rect.height >= height * 0.8 && rect.height <= height * 1.25
+            guard let entry = lines[index].entryRect, let exit = lines[index].exitRect else { return false }
+            return entry.height >= height * 0.8 && entry.height <= height * 1.25
+                && exit.height >= height * 0.8 && exit.height <= height * 1.25
         }
         var steps: [CGFloat] = []
+        for index in eligible where ordinaryTypography(index) && !lines[index].mergedInternalSteps.isEmpty {
+            steps.append(contentsOf: lines[index].mergedInternalSteps.filter { $0 <= height * 3 })
+        }
         for (left, right) in zip(eligible, eligible.dropFirst()) where right == left + 1 {
-            if let a = lines[left].rect, let b = lines[right].rect,
+            if let a = lines[left].exitRect, let b = lines[right].entryRect,
                ordinaryTypography(left), ordinaryTypography(right),
                compatibleFonts(lines[left].fontSize, lines[right].fontSize),
                coherent(a, b), lines[left].lane == lines[right].lane,
@@ -455,24 +465,28 @@ enum PdfSemanticParagraphReconstructor {
                 || texts[index].unicodeScalars.filter({ (0x2E80...0x9FFF).contains($0.value) }).count >= 12
         }
         var indentCandidates: [Int] = []
-        if eligible.count >= 5, width > 0 {
-            for (position, index) in eligible.enumerated() where position + 1 < eligible.count {
-                guard let rect = lines[index].rect, let next = lines[eligible[position + 1]].rect else { continue }
+        if sampleRects.count >= 5, width > 0 {
+            for (position, index) in eligible.enumerated() {
+                guard let rect = lines[index].entryRect else { continue }
+                let nextRect = lines[index].trailingRect
+                    ?? (position + 1 < eligible.count ? lines[eligible[position + 1]].entryRect : nil)
+                guard let next = nextRect else { continue }
                 let indent = leading(rect) - margin
                 if indent >= max(height * 0.5, width * 0.018),
                    indent <= max(height * 2.5, width * 0.12),
                    abs(leading(next) - margin) <= tolerance,
-                   position == 0 || abs(leading(lines[eligible[position - 1]].rect!) - margin) <= tolerance {
+                   position == 0 || abs(leading(lines[eligible[position - 1]].exitRect!) - margin) <= tolerance {
                     indentCandidates.append(index)
                 }
             }
         }
-        let typicalIndent = median(indentCandidates.map { leading(lines[$0].rect!) - margin }) ?? 0
-        let matching = indentCandidates.filter { abs(leading(lines[$0].rect!) - margin - typicalIndent) <= tolerance * 2 }
+        let typicalIndent = median(indentCandidates.map { leading(lines[$0].entryRect!) - margin }) ?? 0
+        let matching = indentCandidates.filter { abs(leading(lines[$0].entryRect!) - margin - typicalIndent) <= tolerance * 2 }
+        let sampleCount = eligible.reduce(0) { $0 + lines[$1].physicalLineCount }
         return Profile(height: height, fontSize: font, step: step, hasIndependentSpacing: step != nil,
             margin: margin, width: width,
             direction: direction, indents: matching.count >= 2 ? Set(matching) : [], supportsProse: supports,
-            sampleCount: eligible.count)
+            sampleCount: sampleCount)
     }
 
     /// Densest relative-spacing cluster, with ties favoring the smaller step.
@@ -518,7 +532,7 @@ enum PdfSemanticParagraphReconstructor {
 
     private static func edge(index: Int, elementID: String, lines: [PdfSemanticPageEvidence.Line],
                              profile: Profile, first: Bool, allowContinuity: Bool = true) -> PdfSemanticProseEdge {
-        let rect = lines[index].rect!
+        let rect = (first ? lines[index].entryRect : lines[index].exitRect)!
         let leading = profile.direction == .rightToLeft ? -rect.maxX : rect.minX
         let atMargin = abs(leading - profile.margin) <= max(0.001, profile.height * 0.20)
         let indent = profile.indents.contains(index)
@@ -541,8 +555,8 @@ enum PdfSemanticParagraphReconstructor {
               laneIndexes[lines[current].lane]?.first == current,
               let a = profiles[lines[previous].lane], let b = profiles[lines[current].lane],
               let firstPrevious = laneIndexes[lines[previous].lane]?.first,
-              let start = lines[firstPrevious].rect,
-              let end = lines[previous].rect, let incoming = lines[current].rect,
+              let start = lines[firstPrevious].entryRect,
+              let end = lines[previous].exitRect, let incoming = lines[current].entryRect,
               abs(start.minY - incoming.minY) <= max(a.height, b.height) * 2,
               end.minY - incoming.minY >= max(a.height, b.height) * 2 else {
             return .init(decision: .unresolved, reasons: [.columnTransition, .insufficientEvidence])
@@ -555,7 +569,7 @@ enum PdfSemanticParagraphReconstructor {
 
     private static func boundary(previous: Int, current: Int, lines: [PdfSemanticPageEvidence.Line],
                                  texts: [String], profile: Profile) -> PdfSemanticBoundary {
-        let a = lines[previous].rect!, b = lines[current].rect!
+        let a = lines[previous].exitRect!, b = lines[current].entryRect!
         guard coherent(a, b), compatibleFonts(lines[previous].fontSize, lines[current].fontSize) else {
             return .init(decision: .unresolved, reasons: [.insufficientEvidence])
         }

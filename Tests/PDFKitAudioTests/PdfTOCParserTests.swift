@@ -123,4 +123,32 @@ final class PdfTOCParserTests: XCTestCase {
 
         XCTAssertEqual(toc.first?.pageIndex, 1)
     }
+
+    func testDeeplyNestedOutlineIsBoundedWithoutStackOverflow() throws {
+        guard let document = PDFDocument(data: try TestPDFBuilder.digitalPDF(pages: ["One"])),
+              let firstPage = document.page(at: 0) else {
+            return XCTFail("Expected fixture PDF")
+        }
+
+        let root = PDFOutline()
+        var current = root
+        for level in 0..<(PdfTOCParser.maximumOutlineDepth + 20) {
+            let child = PDFOutline()
+            child.label = "Level \(level)"
+            child.destination = PDFDestination(page: firstPage, at: .zero)
+            current.insertChild(child, at: 0)
+            current = child
+        }
+        document.outlineRoot = root
+
+        let toc = PdfTOCParser.parse(document: document)
+        var depth = 0
+        var node = toc.first
+        while let currentNode = node {
+            depth += 1
+            node = currentNode.children.first
+        }
+
+        XCTAssertEqual(depth, PdfTOCParser.maximumOutlineDepth)
+    }
 }

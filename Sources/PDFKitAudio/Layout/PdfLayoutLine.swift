@@ -39,8 +39,10 @@ struct PdfLayoutLine {
     }
 
     var semanticFontSize: CGFloat? {
+        // Guard against NaN/non-positive PDF font hints before sorting.
         let values = fragments.compactMap { fragment -> (CGFloat, Int)? in
-            guard let size = fragment.style?.semanticFontSize ?? fragment.style?.fontSize else { return nil }
+            guard let size = fragment.style?.semanticFontSize ?? fragment.style?.fontSize,
+                  size.isFinite, size > 0 else { return nil }
             return (size, fragment.text.unicodeScalars.filter { !CharacterSet.whitespacesAndNewlines.contains($0) }.count)
         }.sorted { $0.0 < $1.0 }
         let total = values.reduce(0) { $0 + $1.1 }

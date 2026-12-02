@@ -398,16 +398,62 @@ final class PdfSemanticParagraphTests: XCTestCase {
         XCTAssertEqual(PdfSemanticParagraphReconstructor.elements(page: result.page, evidence: nil), result.page.elements)
     }
 
-    func testPageCleanupMergedLinesDoNotInventOneLineGeometry() throws {
+    func testPageCleanupMergedLinesRetainEdgeGeometryWithoutInventingSingleBox() throws {
         let lines = ["This is an ordinary paragraph containing an impor-", "tant result with enough words for a useful discussion.", prose[2]]
         let cleaned = PdfTextCleaner.cleanPage(lines.joined(separator: "\n"), configuration: .audiobookDefault)
         let evidence = try XCTUnwrap(PdfSemanticPageEvidence.capture(text: cleaned, candidates: candidates(lines), cleanup: .audiobookDefault))
         XCTAssertEqual(evidence.lines.count, 2)
         XCTAssertNil(evidence.lines[0].rect)
+        XCTAssertNotNil(evidence.lines[0].leadingRect)
+        XCTAssertNotNil(evidence.lines[0].trailingRect)
         let page = makePage(0, cleaned)
         let elements = PdfSemanticParagraphReconstructor.elements(page: page, evidence: evidence)
-        XCTAssertTrue(elements.allSatisfy { $0.kind == .preservedContent })
-        XCTAssertEqual(elements.map(\.text).joined(separator: "\n"), cleaned)
+        XCTAssertEqual(elements.map(\.kind), [.paragraph])
+        XCTAssertEqual(elements[0].text,
+            "This is an ordinary paragraph containing an important result with enough words for a useful discussion. " + prose[2])
+        try assertExactMapping((page, elements))
+    }
+
+    func testDehyphenatedWrapInsideParagraphDoesNotShatterIntoPreservedContent() throws {
+        let lines = [
+            "The first line introduces an ordinary paragraph with enough words.",
+            "The second line continues the discussion across an inter-",
+            "national boundary without breaking paragraph continuity.",
+            "The final line completes the paragraph smoothly."
+        ]
+        let cleaned = PdfTextCleaner.cleanPage(lines.joined(separator: "\n"), configuration: .audiobookDefault)
+        let evidence = try XCTUnwrap(PdfSemanticPageEvidence.capture(text: cleaned, candidates: candidates(lines), cleanup: .audiobookDefault))
+        let page = makePage(0, cleaned)
+        let elements = PdfSemanticParagraphReconstructor.elements(page: page, evidence: evidence)
+        XCTAssertEqual(elements.map(\.kind), [.paragraph])
+        XCTAssertTrue(elements[0].text.contains("international boundary"))
+        try assertExactMapping((page, elements))
+    }
+
+    func testSemanticFontSizeIgnoresNonFiniteAndNonPositiveValues() {
+        let validFragment = PdfLayoutFragment(
+            id: 0, text: "Normal prose", rect: CGRect(x: 0.1, y: 0.1, width: 0.4, height: 0.02),
+            source: .native, confidence: 1, sourceOrder: 0,
+            style: .init(fontSize: 12, isBold: false, isItalic: false)
+        )
+        let invalidFragments = [CGFloat.nan, .infinity, -.infinity, 0, -10].enumerated().map { offset, size in
+            PdfLayoutFragment(
+                id: offset + 1, text: "Bad", rect: CGRect(x: 0.5, y: 0.1, width: 0.1, height: 0.02),
+                source: .native, confidence: 1, sourceOrder: offset + 1,
+                style: .init(fontSize: size, isBold: false, isItalic: false)
+            )
+        }
+        let mixedLine = PdfLayoutLine(
+            id: 0, fragments: invalidFragments + [validFragment], text: "Bad Normal prose",
+            rect: CGRect(x: 0.1, y: 0.1, width: 0.5, height: 0.02), writingDirection: .leftToRight, sourceOrder: 0
+        )
+        XCTAssertEqual(mixedLine.semanticFontSize, 12)
+
+        let allInvalidLine = PdfLayoutLine(
+            id: 1, fragments: invalidFragments, text: "Bad",
+            rect: CGRect(x: 0.5, y: 0.1, width: 0.1, height: 0.02), writingDirection: .leftToRight, sourceOrder: 1
+        )
+        XCTAssertNil(allInvalidLine.semanticFontSize)
     }
 
     func testDocumentCleanupRebasesSourceSpansAfterHeaderAndPaginationRemoval() throws {

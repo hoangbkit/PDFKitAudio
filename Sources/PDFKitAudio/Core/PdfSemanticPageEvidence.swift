@@ -72,6 +72,15 @@ struct PdfSemanticPageEvidence {
         var roleSignals: [String] = []
         var isAligned: Bool = true
         var alignmentBarrierBefore: Bool = false
+        /// Real entry/exit geometry for physical lines merged by page cleanup
+        /// (such as dehyphenation), kept without inventing a fake single `rect`.
+        var leadingRect: CGRect? = nil
+        var trailingRect: CGRect? = nil
+        var mergedInternalSteps: [CGFloat] = []
+        var physicalLineCount: Int = 1
+
+        var entryRect: CGRect? { rect ?? leadingRect }
+        var exitRect: CGRect? { rect ?? trailingRect }
     }
 
     struct TextLine {
@@ -91,7 +100,15 @@ struct PdfSemanticPageEvidence {
         guard lines.allSatisfy({ $0.isAligned && !$0.alignmentBarrierBefore }) else { return false }
         if allowsPageContinuity { return true }
         guard usesSourceOrder else { return false }
-        return Self.hasMonotonicRects(lines.indices.filter { !indexes.contains($0) }.map { lines[$0].rect })
+        let rects: [CGRect?] = lines.indices
+            .filter { !indexes.contains($0) }
+            .flatMap { index -> [CGRect?] in
+                let line = lines[index]
+                if let rect = line.rect { return [rect] }
+                if let first = line.leadingRect, let last = line.trailingRect { return [first, last] }
+                return [nil]
+            }
+        return Self.hasMonotonicRects(rects)
     }
 
     /// Single-lane fallback order must progress vertically with overlapping
@@ -139,7 +156,13 @@ struct PdfSemanticPageEvidence {
             guard nextCandidate < candidates.count else { break }
             let first = candidates[nextCandidate]
             var match: Range<Int>?
-            for count in 1...min(4, candidates.count - nextCandidate) {
+            let maximumGroup = min(16, candidates.count - nextCandidate)
+            for count in 1...maximumGroup {
+                if count > 1 {
+                    let previousTrimmed = candidates[nextCandidate + count - 2].text
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard previousTrimmed.hasSuffix("-") || previousTrimmed.hasSuffix("\u{00AD}") else { break }
+                }
                 let range = nextCandidate..<(nextCandidate + count)
                 let group = candidates[range]
                 guard group.allSatisfy({ $0.lane == first.lane && $0.role == first.role }) else { break }
@@ -189,8 +212,29 @@ struct PdfSemanticPageEvidence {
                                  group: Range<Int>, diagnostics: inout [PdfSemanticDiagnostic]) -> Line {
         let first = candidates[group.lowerBound]
         var rect = group.count == 1 ? first.rect : nil
+        var leadingRect: CGRect? = nil
+        var trailingRect: CGRect? = nil
+        var mergedInternalSteps: [CGFloat] = []
         if group.count > 1 {
             diagnostics.append(.init(code: .mergedPhysicalLines, sourceRange: line.range))
+            let groupSlice = Array(candidates[group])
+            let groupRects = groupSlice.compactMap(\.rect)
+            let allValid = groupRects.count == groupSlice.count && groupRects.allSatisfy(validGeometry)
+            let noInternalBreaks = groupSlice.dropFirst().allSatisfy { !$0.explicitBreakBefore }
+            let coherentChain = allValid && zip(groupRects, groupRects.dropFirst()).allSatisfy { a, b in
+                let overlap = min(a.maxX, b.maxX) - max(a.minX, b.minX)
+                return b.minY > a.minY && b.minY >= a.maxY - min(a.height, b.height) * 0.35
+                    && overlap >= min(a.width, b.width) * 0.5
+            }
+            let compatibleFontChain = zip(groupSlice, groupSlice.dropFirst()).allSatisfy { a, b in
+                guard let fa = a.fontSize, let fb = b.fontSize else { return true }
+                return min(fa, fb) > 0 && max(fa, fb) / min(fa, fb) <= 1.15
+            }
+            if coherentChain && noInternalBreaks && compatibleFontChain {
+                leadingRect = groupRects.first
+                trailingRect = groupRects.last
+                mergedInternalSteps = zip(groupRects, groupRects.dropFirst()).map { $1.minY - $0.minY }
+            }
         } else if let value = rect {
             if !validGeometry(value) {
                 diagnostics.append(.init(code: .invalidGeometry, sourceRange: line.range))
@@ -210,7 +254,9 @@ struct PdfSemanticPageEvidence {
             transitionBefore: group.count == 1 ? first.transitionBefore : nil,
             trailingDiscretionaryHyphen: candidates[group.upperBound - 1].text
                 .trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("\u{00AD}"),
-            roleConfidence: confidences.count == group.count ? confidences.min() : nil, roleSignals: signals)
+            roleConfidence: confidences.count == group.count ? confidences.min() : nil, roleSignals: signals,
+            leadingRect: leadingRect, trailingRect: trailingRect,
+            mergedInternalSteps: mergedInternalSteps, physicalLineCount: group.count)
     }
 
     private static func unmatched(_ line: TextLine) -> Line {
@@ -291,7 +337,9 @@ struct PdfSemanticPageEvidence {
                 transitionBefore: complete && adjacent ? old.transitionBefore : nil,
                 trailingDiscretionaryHyphen: old.trailingDiscretionaryHyphen,
                 roleConfidence: old.roleConfidence, roleSignals: old.roleSignals, isAligned: old.isAligned,
-                alignmentBarrierBefore: old.alignmentBarrierBefore || (!complete && index > 0 && !adjacent)))
+                alignmentBarrierBefore: old.alignmentBarrierBefore || (!complete && index > 0 && !adjacent),
+                leadingRect: old.leadingRect, trailingRect: old.trailingRect,
+                mergedInternalSteps: old.mergedInternalSteps, physicalLineCount: old.physicalLineCount))
         }
         let remappedDiagnostics = diagnostics.compactMap { diagnostic -> PdfSemanticDiagnostic? in
             guard let oldRange = diagnostic.sourceRange else { return diagnostic }

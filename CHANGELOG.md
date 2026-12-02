@@ -41,6 +41,25 @@ This is a **minor correctness release** planned from changes since `1.2.0`.
   `PdfSimpleColumnLayout` to walk upward from `bodyTop` and check gutter
   crossing, vertical contiguity, and prefix barriers before assigning a line to
   a column lane, keeping headers above titles and RTL top spans in `prefix`.
+- **Paragraph continuity across dehyphenated line wraps:** Retained real entry
+  and exit line geometry (`leadingRect`, `trailingRect`, and internal physical
+  line steps) in `PdfSemanticPageEvidence` without synthesizing a fake
+  single-line box, preventing default `dehyphenatesLineWraps = true` cleanup
+  from shattering paragraphs into `.preservedContent` fragments.
+- **Cycle and depth guards in `PdfTOCParser`:** Added ancestor-cycle detection,
+  maximum outline depth (`64`), and node-count bounds to prevent stack overflow
+  on malformed or deeply nested PDF outlines.
+- **Rotated single-column semantic evidence:** Removed the `page.rotation == 0`
+  short-circuit from `PdfPositionedTextExtractor.semanticCandidates` and
+  `nativeTextPreservingParagraphs`, leveraging existing rotation-aware
+  normalized geometry on `.auto` fast-path pages.
+- **Non-finite / non-positive font-size safety:** Filtered `NaN`, infinite, and
+  `<= 0` font sizes in `PdfLayoutLine.semanticFontSize` and
+  `PdfPositionedTextExtractor.styleHints` before sorting and aggregation.
+- **UTF-16 surrogate pair safety during glyph-gap splitting:** Advanced
+  `PdfPositionedTextExtractor.nativeGlyphs` by 2 UTF-16 code units across
+  lead/trail surrogate pairs so non-BMP characters (e.g. mathematical symbols,
+  emoji, CJK Ext B) are never sliced across column fragments.
 
 ## [1.2.0] — 2026-10-14
 
