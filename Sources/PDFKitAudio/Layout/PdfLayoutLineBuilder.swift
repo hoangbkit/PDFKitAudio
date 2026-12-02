@@ -9,16 +9,20 @@ enum PdfLayoutLineBuilder {
         let medianHeight = median(valid.map { $0.rect.height })
         let ordered = valid.sorted(by: verticalSourceOrder)
         var rows: [RowDraft] = []
+        var maxRowHeight: CGFloat = 0
 
         for fragment in ordered {
             if let index = bestRowIndex(
                 for: fragment,
                 rows: rows,
-                pageMedianHeight: medianHeight
+                pageMedianHeight: medianHeight,
+                maxRowHeight: maxRowHeight
             ) {
                 rows[index].append(fragment)
+                maxRowHeight = max(maxRowHeight, rows[index].rect.height)
             } else {
                 rows.append(RowDraft(fragment))
+                maxRowHeight = max(maxRowHeight, fragment.rect.height)
             }
         }
 
@@ -78,10 +82,12 @@ enum PdfLayoutLineBuilder {
     private struct RowDraft {
         var fragments: [PdfLayoutFragment]
         var rect: CGRect
+        let seedMidY: CGFloat
 
         init(_ fragment: PdfLayoutFragment) {
             fragments = [fragment]
             rect = fragment.rect
+            seedMidY = fragment.rect.midY
         }
 
         var medianHeight: CGFloat {
@@ -101,14 +107,20 @@ enum PdfLayoutLineBuilder {
     private static func bestRowIndex(
         for fragment: PdfLayoutFragment,
         rows: [RowDraft],
-        pageMedianHeight: CGFloat
+        pageMedianHeight: CGFloat,
+        maxRowHeight: CGFloat
     ) -> Int? {
         var best: (index: Int, score: CGFloat)?
+        // `rows` stays monotonic by immutable `seedMidY` even when taller
+        // fragments expand `row.rect`. Scale by fragment and row height so
+        // large-font lines do not break out of the search window prematurely.
+        let searchWindow = max(
+            0.035,
+            max(pageMedianHeight, max(fragment.rect.height, maxRowHeight)) * 2.0
+        )
 
         for (index, row) in rows.enumerated().reversed() {
-            let verticalDistance = fragment.rect.midY - row.rect.midY
-            let searchWindow = max(0.025, pageMedianHeight * 1.4)
-            if verticalDistance > searchWindow {
+            if fragment.rect.midY - row.seedMidY > searchWindow {
                 break
             }
 

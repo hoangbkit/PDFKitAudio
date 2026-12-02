@@ -60,6 +60,28 @@ This is a **minor correctness release** planned from changes since `1.2.0`.
   `PdfPositionedTextExtractor.nativeGlyphs` by 2 UTF-16 code units across
   lead/trail surrogate pairs so non-BMP characters (e.g. mathematical symbols,
   emoji, CJK Ext B) are never sliced across column fragments.
+- **Linear-time span validation and multi-page paragraph joining:** Replaced
+  repeated `O(spans × length)` UTF-16 indexing in `PdfSemanticElement.init`
+  with single-pass scalar-boundary validation and added an in-place
+  `PdfSemanticTextJoiner.Builder` in `PdfSemanticContentBuilder` and
+  `PdfReadingFlowBuilder`, eliminating `O(pages³)` blowup on long multi-page
+  paragraphs.
+- **Sweep-line gutter detection:** Replaced the `O(N³)` full-page blocker scan
+  in `PdfSimpleColumnLayout.persistentGutters` with an active vertical overlap
+  sweep.
+- **Row-matching window in line reconstruction:** Anchored
+  `PdfLayoutLineBuilder.bestRowIndex` on immutable `seedMidY` and scaled the
+  search window by fragment and row height so large-font headings and expanding
+  rows no longer break early and split same-baseline fragments.
+- **Compacted fallback chapters:** Eliminated empty ghost chapters in
+  `PdfChapterBuilder.buildFallbackPageChunks` when a trailing 25-page chunk's
+  content is absorbed into the preceding section's continuing paragraph,
+  expanding the owning chapter's `pageRange` accordingly.
+- **Same-page paragraph preservation and CJK spacing in `audiobookScript`:**
+  Updated `PdfBook.packAdjacentPieces` to keep distinct same-page paragraphs
+  separate when `TTSChunkingConfiguration.preserveParagraphs` is `true` and to
+  use `TTSChunker.separatorBetween` so CJK chunks are joined without spurious
+  ASCII spaces.
 
 ## [1.2.0] — 2026-10-14
 

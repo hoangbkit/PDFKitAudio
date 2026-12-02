@@ -98,7 +98,7 @@ enum TTSChunker {
         return results.isEmpty ? [text] : results
     }
 
-    private static func separatorBetween(_ left: String, _ right: String) -> String {
+    static func separatorBetween(_ left: String, _ right: String) -> String {
         guard let last = left.last, let first = right.first else { return "" }
         if last.isWhitespace || first.isWhitespace { return "" }
 

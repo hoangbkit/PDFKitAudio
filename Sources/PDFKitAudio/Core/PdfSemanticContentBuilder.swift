@@ -15,6 +15,15 @@ enum PdfSemanticContentBuilder {
     static func entries(from pages: [PdfPageContent]) -> [Entry] {
         var result: [Entry] = []
         var previousPage: PdfPageContent?
+        var openJoin: (index: Int, builder: PdfSemanticTextJoiner.Builder)?
+        func flushOpenJoin() {
+            guard let open = openJoin else { return }
+            if let joined = try? open.builder.build() {
+                result[open.index].element = joined
+            }
+            openJoin = nil
+        }
+
         for page in pages.sorted(by: { $0.pageIndex < $1.pageIndex }) {
             // Match the chapter builder's selected-text policy without changing
             // whitespace inside any retained page's cleaned text.
@@ -23,19 +32,26 @@ enum PdfSemanticContentBuilder {
                 boundary: .init(decision: .unresolved, reasons: [.legacyLayout]))]
             for (index, element) in local.enumerated() {
                 guard index == 0, let previousPage, !result.isEmpty else {
+                    flushOpenJoin()
                     result.append(.init(element: element, startPageIndex: page.pageIndex))
                     continue
                 }
                 var boundary = pageBoundary(previous: previousPage, current: page)
                 if boundary.decision == .continues {
-                    if result[result.count - 1].element.kind == .paragraph,
-                       let joined = try? PdfSemanticTextJoiner.join(result[result.count - 1].element, element,
-                        reasons: boundary.reasons, discretionaryJoin: previousPage.continuityEdges?.last?.discretionaryHyphen == true) {
-                        result[result.count - 1].element = joined
-                        continue
+                    let targetIndex = result.count - 1
+                    if result[targetIndex].element.kind == .paragraph {
+                        let builder = openJoin?.index == targetIndex
+                            ? openJoin!.builder
+                            : PdfSemanticTextJoiner.Builder(result[targetIndex].element)
+                        if (try? builder.append(element, reasons: boundary.reasons,
+                            discretionaryJoin: previousPage.continuityEdges?.last?.discretionaryHyphen == true)) != nil {
+                            openJoin = (targetIndex, builder)
+                            continue
+                        }
                     }
                     boundary = .init(decision: .unresolved, reasons: [.sourcePageBoundary, .insufficientEvidence])
                 }
+                flushOpenJoin()
                 // Uncertainty describes this boundary, not either fragment's type.
                 let incoming = element
                 result.append(.init(element: try! PdfSemanticElement(id: incoming.id, content: incoming.content,
@@ -44,6 +60,7 @@ enum PdfSemanticContentBuilder {
             }
             previousPage = page
         }
+        flushOpenJoin()
         return result
     }
 

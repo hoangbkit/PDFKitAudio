@@ -150,13 +150,29 @@ public struct PdfSemanticElement: Identifiable, Hashable, Codable, Sendable {
         if case let .heading(level, _) = content, level < 1 {
             throw PdfSemanticError.invalidHeadingLevel
         }
-        let textLength = content.text.utf16.count
-        for span in sourceSpans {
-            _ = try span.outputRange.stringRange(in: content.text, utf16Count: textLength)
-        }
-        for continuation in continuations {
-            _ = try PdfTextRange(location: continuation.outputOffset, length: 0)
-                .stringRange(in: content.text, utf16Count: textLength)
+        if !sourceSpans.isEmpty || !continuations.isEmpty {
+            // Snapshot UTF-16 code units once so span/continuation validation
+            // runs in O(text + spans) instead of O(spans * text) on UTF-8 String.
+            let utf16 = Array(content.text.utf16)
+            let textLength = utf16.count
+            func validateScalarBoundary(_ offset: Int) throws {
+                guard offset >= 0, offset <= textLength else {
+                    throw PdfSemanticError.rangeOutOfBounds
+                }
+                if offset < textLength, (0xDC00...0xDFFF).contains(utf16[offset]) {
+                    throw PdfSemanticError.invalidTextRange
+                }
+            }
+            for span in sourceSpans {
+                guard span.outputRange.upperBound <= textLength else {
+                    throw PdfSemanticError.rangeOutOfBounds
+                }
+                try validateScalarBoundary(span.outputRange.location)
+                try validateScalarBoundary(span.outputRange.upperBound)
+            }
+            for continuation in continuations {
+                try validateScalarBoundary(continuation.outputOffset)
+            }
         }
         self.content = content
         self.sourceSpans = sourceSpans

@@ -220,6 +220,28 @@ final class PdfLayoutReconstructionTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(checkedPages, 50)
     }
 
+    func testLargeHeadingFragmentsMergeIntoOneLineEvenWhenBodyMedianHeightIsSmall() {
+        var fragments: [PdfLayoutFragment] = [
+            fragment("Chapter", id: 0, x: 0.10, y: 0.06, width: 0.22, height: 0.070, fontSize: 28, bold: true),
+            fragment("Title", id: 1, x: 0.34, y: 0.09, width: 0.16, height: 0.070, fontSize: 28, bold: true)
+        ]
+        // Many small body lines keep pageMedianHeight small (~0.014).
+        for row in 0..<12 {
+            fragments.append(fragment(
+                "Ordinary body prose line \(row).",
+                id: row + 2,
+                x: 0.10,
+                y: 0.20 + CGFloat(row) * 0.03,
+                width: 0.70,
+                height: 0.014,
+                fontSize: 11
+            ))
+        }
+
+        let lines = PdfLayoutLineBuilder.build(fragments: fragments)
+        XCTAssertTrue(lines.contains { $0.text.contains("Chapter") && $0.text.contains("Title") })
+    }
+
     private func assertConservation(
         fragments: [PdfLayoutFragment],
         lines: [PdfLayoutLine],

@@ -128,35 +128,92 @@ enum PdfSemanticTextJoiner {
         return " "
     }
 
+    /// Amortized-linear paragraph accumulator for multi-page/column joins.
+    /// Reference-backed so repeated appends mutate buffers in place without
+    /// copy-on-write reallocation, re-validation, or re-hashing on each hop.
+    final class Builder {
+        private let initialElement: PdfSemanticElement
+        private var text: String
+        private var textUTF16Count: Int
+        private var sourceSpans: [PdfSourceSpan]
+        private var continuations: [PdfSemanticContinuation]
+        private var hasJoined = false
+
+        init(_ first: PdfSemanticElement) {
+            self.initialElement = first
+            self.text = first.text
+            self.textUTF16Count = first.text.utf16.count
+            self.sourceSpans = first.sourceSpans
+            self.continuations = first.continuations
+        }
+
+        func append(
+            _ right: PdfSemanticElement,
+            reasons: [PdfBoundaryReason],
+            discretionaryJoin: Bool = false
+        ) throws {
+            let stripsSoftHyphen = text.hasSuffix("\u{00AD}")
+                && text.dropLast().last?.isLetter == true
+                && right.text.first?.isLetter == true
+            let prefixLength = stripsSoftHyphen ? textUTF16Count - 1 : textUTF16Count
+            let lastCharacter = stripsSoftHyphen ? text.dropLast().last : text.last
+            let wordJoin = discretionaryJoin && lastCharacter?.isLetter == true && right.text.first?.isLetter == true
+            let gap = stripsSoftHyphen || wordJoin
+                ? ""
+                : PdfSemanticTextJoiner.separator(String(text.suffix(2)), right.text)
+            let offset = prefixLength + gap.utf16.count
+
+            // Prepare incoming spans/continuations before mutating self so a
+            // failure leaves the accumulated paragraph unchanged.
+            let rightSpans = try right.sourceSpans.map { span in
+                try PdfSourceSpan(pageIndex: span.pageIndex, sourceRange: span.sourceRange,
+                    outputRange: PdfTextRange(location: span.outputRange.location + offset, length: span.outputRange.length),
+                    extractionSource: span.extractionSource)
+            }
+            let transition = try PdfSemanticContinuation(outputOffset: offset, reasons: reasons)
+            let rightContinuations = try right.continuations.map {
+                try PdfSemanticContinuation(outputOffset: $0.outputOffset + offset, reasons: $0.reasons)
+            }
+
+            if stripsSoftHyphen {
+                text.removeLast()
+                for index in sourceSpans.indices where sourceSpans[index].outputRange.upperBound > prefixLength {
+                    let span = sourceSpans[index]
+                    let location = min(span.outputRange.location, prefixLength)
+                    let length = max(0, min(span.outputRange.upperBound, prefixLength) - location)
+                    sourceSpans[index] = try PdfSourceSpan(pageIndex: span.pageIndex, sourceRange: span.sourceRange,
+                        outputRange: PdfTextRange(location: location, length: length), extractionSource: span.extractionSource)
+                }
+                for index in continuations.indices where continuations[index].outputOffset > prefixLength {
+                    continuations[index] = try PdfSemanticContinuation(
+                        outputOffset: prefixLength, reasons: continuations[index].reasons)
+                }
+            }
+
+            if !gap.isEmpty { text.append(gap) }
+            text.append(right.text)
+            textUTF16Count = offset + right.text.utf16.count
+            sourceSpans.append(contentsOf: rightSpans)
+            continuations.append(transition)
+            continuations.append(contentsOf: rightContinuations)
+            hasJoined = true
+        }
+
+        func build() throws -> PdfSemanticElement {
+            guard hasJoined else { return initialElement }
+            return try PdfSemanticElement(
+                content: .paragraph(text: text),
+                sourceSpans: sourceSpans,
+                leadingBoundary: initialElement.leadingBoundary,
+                continuations: continuations
+            )
+        }
+    }
+
     static func join(_ left: PdfSemanticElement, _ right: PdfSemanticElement,
                      reasons: [PdfBoundaryReason], discretionaryJoin: Bool = false) throws -> PdfSemanticElement {
-        var prefix = left.text
-        if prefix.hasSuffix("\u{00AD}"), prefix.dropLast().last?.isLetter == true,
-           right.text.first?.isLetter == true { prefix.removeLast() }
-        let prefixLength = prefix.utf16.count
-        let wordJoin = discretionaryJoin && prefix.last?.isLetter == true && right.text.first?.isLetter == true
-        let gap = prefixLength < left.text.utf16.count || wordJoin ? "" : separator(prefix, right.text)
-        let offset = prefixLength + gap.utf16.count
-        let leftSpans = try left.sourceSpans.map { span -> PdfSourceSpan in
-            let location = min(span.outputRange.location, prefixLength)
-            let length = max(0, min(span.outputRange.upperBound, prefixLength) - location)
-            return try PdfSourceSpan(pageIndex: span.pageIndex, sourceRange: span.sourceRange,
-                outputRange: PdfTextRange(location: location, length: length), extractionSource: span.extractionSource)
-        }
-        let rightSpans = try right.sourceSpans.map { span in
-            try PdfSourceSpan(pageIndex: span.pageIndex, sourceRange: span.sourceRange,
-                outputRange: PdfTextRange(location: span.outputRange.location + offset, length: span.outputRange.length),
-                extractionSource: span.extractionSource)
-        }
-        let leftContinuations = try left.continuations.map {
-            try PdfSemanticContinuation(outputOffset: min($0.outputOffset, prefixLength), reasons: $0.reasons)
-        }
-        let transition = try PdfSemanticContinuation(outputOffset: offset, reasons: reasons)
-        let rightContinuations = try right.continuations.map {
-            try PdfSemanticContinuation(outputOffset: $0.outputOffset + offset, reasons: $0.reasons)
-        }
-        return try PdfSemanticElement(content: .paragraph(text: prefix + gap + right.text),
-            sourceSpans: leftSpans + rightSpans, leadingBoundary: left.leadingBoundary,
-            continuations: leftContinuations + [transition] + rightContinuations)
+        let builder = Builder(left)
+        try builder.append(right, reasons: reasons, discretionaryJoin: discretionaryJoin)
+        return try builder.build()
     }
 }

@@ -167,7 +167,8 @@ public final class PdfBook: Sendable {
             for piece in packAdjacentPieces(
                 pieces,
                 maximumCharacters: configuration.maxCharacters,
-                mergesAcrossPages: mergesAcrossPages
+                mergesAcrossPages: mergesAcrossPages,
+                preserveParagraphs: configuration.preserveParagraphs
             ) {
                 let id = PdfStableIdentifier.make(
                     prefix: "segment",
@@ -198,7 +199,8 @@ public final class PdfBook: Sendable {
     private func packAdjacentPieces(
         _ pieces: [AttributedChunk],
         maximumCharacters: Int,
-        mergesAcrossPages: Bool
+        mergesAcrossPages: Bool,
+        preserveParagraphs: Bool
     ) -> [AttributedChunk] {
         guard !pieces.isEmpty else { return [] }
 
@@ -206,12 +208,16 @@ public final class PdfBook: Sendable {
         var current = pieces[0]
 
         for piece in pieces.dropFirst() {
-            let candidateText = current.text + " " + piece.text
+            let separator = TTSChunker.separatorBetween(current.text, piece.text)
+            let candidateText = current.text + separator + piece.text
             let sameSourceRange = piece.sourcePageRange == current.sourcePageRange
             let sourceIsAdjacent = piece.sourcePageRange.lowerBound
                 <= current.sourcePageRange.upperBound + 1
-            let provenanceAllowsMerge = sameSourceRange
-                || (mergesAcrossPages && sourceIsAdjacent)
+            // When preserveParagraphs is enabled, keep distinct same-page
+            // paragraphs produced by TTSChunker separate instead of re-merging them.
+            let samePageAllowed = sameSourceRange && !preserveParagraphs
+            let crossPageAllowed = !sameSourceRange && mergesAcrossPages && sourceIsAdjacent
+            let provenanceAllowsMerge = samePageAllowed || crossPageAllowed
 
             if provenanceAllowsMerge && candidateText.count <= maximumCharacters {
                 current = current.merging(piece, joinedText: candidateText)

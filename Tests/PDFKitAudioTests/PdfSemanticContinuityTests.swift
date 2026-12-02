@@ -417,6 +417,38 @@ final class PdfSemanticContinuityTests: XCTestCase {
         try assertAttribution(result.elements, pages: [result])
     }
 
+    func testMultiPageParagraphAccumulatorPreservesExactSpansContinuationsAndCompactsFallbackChapters() throws {
+        // 26 lines at step 0.025 span y = 0.12...0.765 so both top (<= 0.35)
+        // and bottom (>= 0.65) satisfy cross-page continuity across 26 pages.
+        let pageCount = 26
+        let pages: [PdfPageContent] = try (0..<pageCount).map { pageIndex in
+            let lines = (0..<26).map { lineIndex in
+                "Page \(pageIndex) line \(lineIndex) continues the same flowing narrative without terminating early"
+            }
+            return try page(pageIndex, lines, y: 0.12, step: 0.025)
+        }
+
+        let elements = PdfSemanticContentBuilder.elements(from: pages)
+        XCTAssertEqual(elements.count, 1)
+        XCTAssertEqual(elements[0].kind, .paragraph)
+        XCTAssertEqual(elements[0].sourcePageIndexes, Array(0..<pageCount))
+        XCTAssertEqual(elements[0].continuations.count, pageCount - 1)
+        try assertAttribution(elements, pages: pages)
+
+        let flow = PdfReadingFlowBuilder.entries(from: pages)
+        XCTAssertEqual(flow.count, 1)
+        XCTAssertEqual(flow[0].element, elements[0])
+
+        // Page 25 crosses the 25-page fallback chunk boundary and is fully
+        // absorbed into chunk 0; no empty ghost chapter may remain.
+        let chapters = PdfChapterBuilder.build(toc: [], pages: pages)
+        XCTAssertEqual(chapters.count, 1)
+        XCTAssertEqual(chapters[0].pageRange, 0...(pageCount - 1))
+        XCTAssertEqual(chapters[0].order, 0)
+        XCTAssertFalse(chapters[0].elements.isEmpty)
+        XCTAssertFalse(chapters[0].plainText.isEmpty)
+    }
+
     private func page(_ index: Int, _ texts: [String], y: CGFloat = 0.12, x: CGFloat = 0.12, width: CGFloat = 0.75,
                       height: CGFloat = 0.02, step: CGFloat = 0.025, font: CGFloat = 12, lastWidth: CGFloat? = nil,
                       indentIndexes: Set<Int> = [], gapAfterThree: CGFloat = 0, allowsContinuity: Bool = true) throws -> PdfPageContent {

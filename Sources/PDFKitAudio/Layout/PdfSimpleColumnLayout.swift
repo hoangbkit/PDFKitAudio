@@ -193,33 +193,59 @@ enum PdfSimpleColumnLayout {
         }
         let sorted = lines.sorted(by: verticalOrder)
         var evidence: [Evidence] = []
+        var active: [Int] = []
         for (index, left) in sorted.enumerated() {
-            for right in sorted.dropFirst(index + 1) {
-                if right.rect.minY > left.rect.maxY { break }
-                let overlap = min(left.rect.maxY, right.rect.maxY) - max(left.rect.minY, right.rect.minY)
-                guard overlap > min(left.rect.height, right.rect.height) * 0.5 else { continue }
-                let a = left.rect.minX < right.rect.minX ? left : right
-                let b = left.rect.minX < right.rect.minX ? right : left
-                guard b.rect.minX - a.rect.maxX >= 0.015 else { continue }
-                // Only adjacent occupied intervals can bound a gutter.
-                guard !sorted.contains(where: {
-                    $0.rect.minX > a.rect.minX && $0.rect.minX < b.rect.minX
-                        && $0.rect.maxY > max(a.rect.minY, b.rect.minY)
-                        && $0.rect.minY < min(a.rect.maxY, b.rect.maxY)
-                }) else { continue }
-                if let match = evidence.indices.first(where: {
-                    min(evidence[$0].maxX, b.rect.minX) - max(evidence[$0].minX, a.rect.maxX) >= 0.015
-                }) {
-                    evidence[match].minX = max(evidence[match].minX, a.rect.maxX)
-                    evidence[match].maxX = min(evidence[match].maxX, b.rect.minX)
-                    evidence[match].top = min(evidence[match].top, a.rect.minY, b.rect.minY)
-                    evidence[match].bottom = max(evidence[match].bottom, a.rect.maxY, b.rect.maxY)
-                    evidence[match].rows.insert(index)
-                } else {
-                    evidence.append(Evidence(minX: a.rect.maxX, maxX: b.rect.minX,
-                        top: min(a.rect.minY, b.rect.minY), bottom: max(a.rect.maxY, b.rect.maxY), rows: [index]))
+            active.removeAll { sorted[$0].rect.maxY <= left.rect.minY }
+            var forwardPeers: [Int] = []
+            var nextIndex = index + 1
+            while nextIndex < sorted.count && sorted[nextIndex].rect.minY <= left.rect.maxY {
+                forwardPeers.append(nextIndex)
+                nextIndex += 1
+            }
+
+            if !forwardPeers.isEmpty {
+                // Any intervening blocker overlapping both `left` and `right`
+                // must also overlap `left`, so scanning only lines vertically
+                // overlapping `left` is exact and eliminates the O(N^3) scan.
+                var rowMembers: [PdfLayoutLine] = []
+                rowMembers.reserveCapacity(active.count + forwardPeers.count)
+                for activeIndex in active {
+                    rowMembers.append(sorted[activeIndex])
+                }
+                for peerIndex in forwardPeers {
+                    rowMembers.append(sorted[peerIndex])
+                }
+
+                for peerIndex in forwardPeers {
+                    let right = sorted[peerIndex]
+                    let overlap = min(left.rect.maxY, right.rect.maxY) - max(left.rect.minY, right.rect.minY)
+                    guard overlap > min(left.rect.height, right.rect.height) * 0.5 else { continue }
+                    let a = left.rect.minX < right.rect.minX ? left : right
+                    let b = left.rect.minX < right.rect.minX ? right : left
+                    guard b.rect.minX - a.rect.maxX >= 0.015 else { continue }
+                    // Only adjacent occupied intervals can bound a gutter.
+                    let overlapStart = max(a.rect.minY, b.rect.minY)
+                    let overlapEnd = min(a.rect.maxY, b.rect.maxY)
+                    guard !rowMembers.contains(where: {
+                        $0.rect.minX > a.rect.minX && $0.rect.minX < b.rect.minX
+                            && $0.rect.maxY > overlapStart
+                            && $0.rect.minY < overlapEnd
+                    }) else { continue }
+                    if let match = evidence.indices.first(where: {
+                        min(evidence[$0].maxX, b.rect.minX) - max(evidence[$0].minX, a.rect.maxX) >= 0.015
+                    }) {
+                        evidence[match].minX = max(evidence[match].minX, a.rect.maxX)
+                        evidence[match].maxX = min(evidence[match].maxX, b.rect.minX)
+                        evidence[match].top = min(evidence[match].top, a.rect.minY, b.rect.minY)
+                        evidence[match].bottom = max(evidence[match].bottom, a.rect.maxY, b.rect.maxY)
+                        evidence[match].rows.insert(index)
+                    } else {
+                        evidence.append(Evidence(minX: a.rect.maxX, maxX: b.rect.minX,
+                            top: min(a.rect.minY, b.rect.minY), bottom: max(a.rect.maxY, b.rect.maxY), rows: [index]))
+                    }
                 }
             }
+            active.append(index)
         }
         return evidence.filter { $0.rows.count >= minimumRows && (minimumRows == 1 || $0.bottom - $0.top >= 0.025) }.map {
             PdfLayoutGutter(minX: $0.minX, maxX: $0.maxX, verticalRange: $0.top...$0.bottom, confidence: 0.94)

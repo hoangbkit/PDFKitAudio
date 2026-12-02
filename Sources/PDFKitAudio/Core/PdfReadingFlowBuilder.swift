@@ -24,6 +24,14 @@ enum PdfReadingFlowBuilder {
                         checkpoint: () throws -> Void) rethrows -> [Entry] {
         var output: [Entry] = []
         var previous: Previous?
+        var openJoin: (outputIndex: Int, builder: PdfSemanticTextJoiner.Builder)?
+        func flushOpenJoin() {
+            guard let open = openJoin else { return }
+            if let joined = try? open.builder.build() {
+                output[open.outputIndex].element = joined
+            }
+            openJoin = nil
+        }
         let duplicates = Set(Dictionary(grouping: pages, by: \.pageIndex).filter { $0.value.count > 1 }.keys)
         for page in pages.sorted(by: { $0.pageIndex < $1.pageIndex }) {
             try checkpoint()
@@ -51,16 +59,20 @@ enum PdfReadingFlowBuilder {
                     }
                 }
                 if let prior = previous, let boundary, boundary.decision == .continues,
-                   prior.element.kind == .paragraph, element.kind == .paragraph,
-                   let joined = try? PdfSemanticTextJoiner.join(output[prior.outputIndex].element, element,
-                        reasons: boundary.reasons, discretionaryJoin: discretionary) {
-                    output[prior.outputIndex].element = joined
-                    if !output[prior.outputIndex].sourceElementIDs.contains(element.id) {
-                        output[prior.outputIndex].sourceElementIDs.append(element.id)
+                   prior.element.kind == .paragraph, element.kind == .paragraph {
+                    let builder = openJoin?.outputIndex == prior.outputIndex
+                        ? openJoin!.builder
+                        : PdfSemanticTextJoiner.Builder(output[prior.outputIndex].element)
+                    if (try? builder.append(element, reasons: boundary.reasons, discretionaryJoin: discretionary)) != nil {
+                        openJoin = (prior.outputIndex, builder)
+                        if !output[prior.outputIndex].sourceElementIDs.contains(element.id) {
+                            output[prior.outputIndex].sourceElementIDs.append(element.id)
+                        }
+                        previous = .init(page: page, element: element, outputIndex: prior.outputIndex)
+                        continue
                     }
-                    previous = .init(page: page, element: element, outputIndex: prior.outputIndex)
-                    continue
                 }
+                flushOpenJoin()
                 // A failed join cannot leave a claim that a continuation exists.
                 if boundary?.decision == .continues {
                     boundary = .init(decision: .unresolved, reasons: [.insufficientEvidence])
@@ -75,6 +87,7 @@ enum PdfReadingFlowBuilder {
                 previous = .init(page: page, element: element, outputIndex: output.count - 1)
             }
         }
+        flushOpenJoin()
         return output
     }
 

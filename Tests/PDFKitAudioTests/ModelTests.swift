@@ -261,6 +261,73 @@ final class ModelTests: XCTestCase {
         XCTAssertTrue(first.allSatisfy { $0.hasPrefix("segment-") })
     }
 
+    func testAudiobookScriptRespectsPreserveParagraphsOnSamePageAndCJKJoiningAcrossPages() {
+        let page0 = PdfPageContent(
+            pageIndex: 0,
+            nativeText: "First short paragraph.\n\nSecond short paragraph.",
+            text: "First short paragraph.\n\nSecond short paragraph.",
+            extractionSource: .native,
+            confidence: 1
+        )
+        let chapter = PdfChapter(
+            id: "chapter-0",
+            title: "One",
+            pageRange: 0...0,
+            order: 0,
+            plainText: page0.text,
+            htmlPreview: ""
+        )
+        let book = PdfBook(
+            metadata: PdfMetadata(pageCount: 1),
+            pages: [page0],
+            chapters: [chapter],
+            toc: [],
+            cover: nil,
+            fileURL: nil
+        )
+
+        let preserved = book.audiobookScript(configuration: TTSChunkingConfiguration(
+            maxCharacters: 200,
+            preferredMinimumCharacters: 20,
+            preserveParagraphs: true
+        ))
+        XCTAssertEqual(preserved.map(\.text), ["First short paragraph.", "Second short paragraph."])
+
+        let compacted = book.audiobookScript(configuration: TTSChunkingConfiguration(
+            maxCharacters: 200,
+            preferredMinimumCharacters: 20,
+            preserveParagraphs: false
+        ))
+        XCTAssertEqual(compacted.map(\.text), ["First short paragraph. Second short paragraph."])
+
+        let cjkPages = [
+            PdfPageContent(pageIndex: 0, nativeText: "这是第一页。", text: "这是第一页。", extractionSource: .native, confidence: 1),
+            PdfPageContent(pageIndex: 1, nativeText: "这是第二页。", text: "这是第二页。", extractionSource: .native, confidence: 1)
+        ]
+        let cjkChapter = PdfChapter(
+            id: "cjk-0",
+            title: "CJK",
+            pageRange: 0...1,
+            order: 0,
+            plainText: "这是第一页。\n\n这是第二页。",
+            htmlPreview: ""
+        )
+        let cjkBook = PdfBook(
+            metadata: PdfMetadata(pageCount: 2),
+            pages: cjkPages,
+            chapters: [cjkChapter],
+            toc: [],
+            cover: nil,
+            fileURL: nil
+        )
+        let cjkSegments = cjkBook.audiobookScript(configuration: TTSChunkingConfiguration(
+            maxCharacters: 100,
+            preferredMinimumCharacters: 10,
+            preserveParagraphs: true
+        ))
+        XCTAssertEqual(cjkSegments.map(\.text), ["这是第一页。这是第二页。"])
+    }
+
     func testCoreParsedTypesAreSendable() {
         requireSendable(PdfParser.self)
         requireSendable(PdfBook.self)

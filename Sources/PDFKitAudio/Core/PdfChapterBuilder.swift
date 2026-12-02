@@ -324,12 +324,43 @@ enum PdfChapterBuilder {
 
         // Infer continuity before synthetic navigation grouping. A logical
         // paragraph belongs to the section containing its first source page.
+        // Compact any chunk whose content was fully absorbed into an earlier
+        // section's continuing paragraph, expanding that section's page range.
         var assigned = Array(repeating: [PdfSemanticElement](), count: chapters.count)
         for entry in PdfSemanticContentBuilder.entries(from: pages) {
             if let owner = semanticOwners[entry.startPageIndex] { assigned[owner].append(entry.element) }
         }
-        return chapters.enumerated().map { index, chapter in
-            convertedChapter(chapter, elements: assigned[index], pages: pages)
+        var compacted: [(chapter: PdfChapter, elements: [PdfSemanticElement], pageRange: ClosedRange<Int>)] = []
+        for (index, chapter) in chapters.enumerated() {
+            let elements = assigned[index]
+            if elements.isEmpty {
+                if !compacted.isEmpty {
+                    let previous = compacted[compacted.count - 1]
+                    compacted[compacted.count - 1].pageRange =
+                        previous.pageRange.lowerBound...max(previous.pageRange.upperBound, chapter.pageRange.upperBound)
+                }
+                continue
+            }
+            compacted.append((chapter: chapter, elements: elements, pageRange: chapter.pageRange))
+        }
+        return compacted.enumerated().map { newOrder, entry in
+            let target: PdfChapter
+            if entry.pageRange == entry.chapter.pageRange && newOrder == entry.chapter.order {
+                target = entry.chapter
+            } else {
+                target = PdfChapter(
+                    id: entry.chapter.id,
+                    title: entry.chapter.title,
+                    pageRange: entry.pageRange,
+                    order: newOrder,
+                    plainText: entry.chapter.plainText,
+                    htmlPreview: entry.chapter.htmlPreview,
+                    confidence: entry.chapter.confidence,
+                    isOCRSourced: entry.chapter.isOCRSourced,
+                    elements: entry.elements
+                )
+            }
+            return convertedChapter(target, elements: entry.elements, pages: pages)
         }
     }
 
