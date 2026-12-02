@@ -4,12 +4,49 @@ Notable user-facing changes to PDFKitAudio are recorded here. This file starts w
 the changes after the `1.1.0` tag; earlier releases are not retroactively
 summarized.
 
-## [Unreleased] — planned 1.2.0
+## [Unreleased] — planned 1.3.0
 
-This is a **minor, additive release** planned from the changes since `1.1.0`,
+This is a **minor correctness release** planned from changes since `1.2.0`.
+**No `1.3.0` release tag has been published by this changelog update.**
+
+### Fixed
+
+- **Strict weak ordering in layout and reading-order sorting:** Replaced the
+  non-transitive pairwise `rowTolerance` comparator in `PdfReadingOrderResolver`
+  with deterministic visual row grouping and precomputed geometric ranks for
+  topological tie-breaking, and quantized `1e-6` epsilon comparators across
+  line/block/region/role/table sorting to guarantee deterministic, crash-free
+  ordering.
+- **Multi-column heading precedence edges:** Scoped `PdfLayoutRoleClassifier`
+  heading-to-next-block edges to the heading's own column in columnar regions
+  (and horizontally overlapping blocks elsewhere), eliminating high-confidence
+  backward cross-column cycles that could scramble column reading order or
+  trigger page fallbacks.
+- **Pull-quote deferral without breaking chains or footnote placement:**
+  Bridged predecessor-to-successor links before removing a pull quote's
+  geometric edges, anchored region-scoped pull quotes before subsequent
+  regions, and deferred pull quotes before attaching footnote/caption edges so
+  column order and footnote placement remain intact.
+- **Complete block partitioning around spanning elements:** Replaced
+  vertical-cursor band slicing in `PdfLayoutRegionDetector` with an exact
+  partition across bands and spanning-region companions so blocks sharing a
+  baseline with or overlapping a spanning element are never dropped into a dead
+  zone.
+- **UTF-16 line-range safety for Unicode whitespace and CRLF:** Unified
+  trimming and leading-offset measurement in `PdfSemanticPageEvidence.textLines`
+  on `Character.isWhitespace` (preventing shifted or out-of-bounds ranges on
+  `U+2028`/`U+2029` separators) and normalized `\r\n`/`\r` line endings in
+  `markingSourceBreaks`.
+- **Top-of-page classification in simple multi-column layouts:** Updated
+  `PdfSimpleColumnLayout` to walk upward from `bodyTop` and check gutter
+  crossing, vertical contiguity, and prefix barriers before assigning a line to
+  a column lane, keeping headers above titles and RTL top spans in `prefix`.
+
+## [1.2.0] — 2026-10-14
+
+This is a **minor, additive release** built from the changes since `1.1.0`,
 including the typed semantic output merged to `master` and
 [listening output PR #13](https://github.com/hoangbkit/PDFKitAudio/pull/13).
-**No `1.2.0` release tag has been published by this changelog update.**
 
 ### Added
 
@@ -145,4 +182,5 @@ storage. Updating those consuming apps is separate from the package release.
 - [Demo usage and platform notes](Demo/README.md)
 - [PR #13](https://github.com/hoangbkit/PDFKitAudio/pull/13)
 
-[Unreleased]: https://github.com/hoangbkit/PDFKitAudio/compare/1.1.0...feature/listening-pass-1
+[Unreleased]: https://github.com/hoangbkit/PDFKitAudio/compare/1.2.0...develop
+[1.2.0]: https://github.com/hoangbkit/PDFKitAudio/compare/1.1.0...1.2.0
