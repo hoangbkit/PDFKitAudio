@@ -4,10 +4,12 @@ Notable user-facing changes to PDFKitAudio are recorded here. This file starts w
 the changes after the `1.1.0` tag; earlier releases are not retroactively
 summarized.
 
-## [Unreleased] — planned 1.3.0
+## [1.2.1] — 2026-12-03
 
-This is a **minor correctness release** planned from changes since `1.2.0`.
-**No `1.3.0` release tag has been published by this changelog update.**
+This is a **patch correctness release** built from changes since `1.2.0`, with no
+public API changes. It fixes layout/reading-order, Unicode, and chaptering bugs,
+eliminates quadratic/cubic hot spots, and resolves the outline-recursion and
+long-paragraph-join resource risks noted in `1.2.0`.
 
 ### Fixed
 
@@ -47,8 +49,9 @@ This is a **minor correctness release** planned from changes since `1.2.0`.
   single-line box, preventing default `dehyphenatesLineWraps = true` cleanup
   from shattering paragraphs into `.preservedContent` fragments.
 - **Cycle and depth guards in `PdfTOCParser`:** Added ancestor-cycle detection,
-  maximum outline depth (`64`), and node-count bounds to prevent stack overflow
-  on malformed or deeply nested PDF outlines.
+  maximum outline depth (`64`), and node-count bounds (`100_000`) to prevent
+  stack overflow on malformed or deeply nested PDF outlines (resolving the
+  outline-recursion risk noted in `1.2.0`).
 - **Rotated single-column semantic evidence:** Removed the `page.rotation == 0`
   short-circuit from `PdfPositionedTextExtractor.semanticCandidates` and
   `nativeTextPreservingParagraphs`, leveraging existing rotation-aware
@@ -60,28 +63,45 @@ This is a **minor correctness release** planned from changes since `1.2.0`.
   `PdfPositionedTextExtractor.nativeGlyphs` by 2 UTF-16 code units across
   lead/trail surrogate pairs so non-BMP characters (e.g. mathematical symbols,
   emoji, CJK Ext B) are never sliced across column fragments.
-- **Linear-time span validation and multi-page paragraph joining:** Replaced
-  repeated `O(spans × length)` UTF-16 indexing in `PdfSemanticElement.init`
-  with single-pass scalar-boundary validation and added an in-place
-  `PdfSemanticTextJoiner.Builder` in `PdfSemanticContentBuilder` and
-  `PdfReadingFlowBuilder`, eliminating `O(pages³)` blowup on long multi-page
-  paragraphs.
-- **Sweep-line gutter detection:** Replaced the `O(N³)` full-page blocker scan
-  in `PdfSimpleColumnLayout.persistentGutters` with an active vertical overlap
-  sweep.
 - **Row-matching window in line reconstruction:** Anchored
   `PdfLayoutLineBuilder.bestRowIndex` on immutable `seedMidY` and scaled the
   search window by fragment and row height so large-font headings and expanding
   rows no longer break early and split same-baseline fragments.
 - **Compacted fallback chapters:** Eliminated empty ghost chapters in
-  `PdfChapterBuilder.buildFallbackPageChunks` when a trailing 25-page chunk's
-  content is absorbed into the preceding section's continuing paragraph,
-  expanding the owning chapter's `pageRange` accordingly.
+  `PdfChapterBuilder.buildFallbackPageChunks` when a subsequent 25-page chunk's
+  content is fully absorbed into the preceding section's continuing paragraph,
+  expanding the owning chapter's `pageRange` and renumbering `order`
+  accordingly.
 - **Same-page paragraph preservation and CJK spacing in `audiobookScript`:**
   Updated `PdfBook.packAdjacentPieces` to keep distinct same-page paragraphs
   separate when `TTSChunkingConfiguration.preserveParagraphs` is `true` and to
   use `TTSChunker.separatorBetween` so CJK chunks are joined without spurious
   ASCII spaces.
+
+### Performance
+
+- **Linear-time span validation and multi-page paragraph joining:** Replaced
+  repeated `O(spans × length)` UTF-16 indexing in `PdfSemanticElement.init`
+  with single-pass scalar-boundary validation and added an in-place
+  `PdfSemanticTextJoiner.Builder` in `PdfSemanticContentBuilder` and
+  `PdfReadingFlowBuilder`, eliminating `O(pages³)` blowup on long multi-page
+  paragraphs (resolving the long-join resource risk noted in `1.2.0`).
+- **Sweep-line gutter detection:** Replaced the `O(N³)` full-page blocker scan
+  in `PdfSimpleColumnLayout.persistentGutters` with an active vertical overlap
+  sweep.
+
+### Documentation
+
+- Consolidated 18 Markdown files (including historical PR/phase plans and
+  fixture notes) into 7 focused guides, adding
+  [Architecture](docs/ARCHITECTURE.md) and [Testing & Benchmarks](docs/TESTING.md).
+
+### Behavior notes
+
+- Fallback 25-page chapters whose content is entirely absorbed by an earlier
+  continuing paragraph are now compacted instead of remaining empty chapters.
+- `audiobookScript(configuration:)` with `preserveParagraphs == true` now keeps
+  short same-page paragraphs in separate segments rather than re-packing them.
 
 ## [1.2.0] — 2026-10-14
 
@@ -223,5 +243,6 @@ storage. Updating those consuming apps is separate from the package release.
 - [Demo usage and platform notes](Demo/README.md)
 - [PR #13](https://github.com/hoangbkit/PDFKitAudio/pull/13)
 
-[Unreleased]: https://github.com/hoangbkit/PDFKitAudio/compare/1.2.0...develop
+[Unreleased]: https://github.com/hoangbkit/PDFKitAudio/compare/1.2.1...develop
+[1.2.1]: https://github.com/hoangbkit/PDFKitAudio/compare/1.2.0...1.2.1
 [1.2.0]: https://github.com/hoangbkit/PDFKitAudio/compare/1.1.0...1.2.0
