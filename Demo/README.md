@@ -127,6 +127,7 @@ model dependencies or extra package OCR are introduced.
 | --- | --- |
 | Wide Chapter Heading | A nearly full-width chapter title above original prose; compare heading classification and flowing body text with Source. |
 | Wraps & Paragraphs | Physical wraps, genuine spacing/indent boundaries, and inline emphasized words within a paragraph. |
+| Short & Uncertain Paragraphs | Contextual body-spacing borrowing on page 1 and body prose between unclassified comments on page 2; verify prose renders normally even when Inspect shows an unresolved outer boundary. |
 | Paragraphs & Page Numbers | A two-page passage interrupted by labeled folios. Inspect the joined paragraph and independent omissions, then include margins and compare spoken order. |
 | Across Two Pages | Prose near a page bottom and the next page top; inspect the actual join or abstention and contributing spans. |
 | Two Columns | Accepted column order and supported continuity. Try Layout Always and inspect reasons. |
@@ -161,39 +162,15 @@ zero-length output intervals can represent removed characters.
 ## Demo checks
 
 Both generated schemes include a hosted unit-test target using `Tests/DemoTests.swift`.
-Use Product → Test in Xcode for the chosen macOS or iOS scheme. The original eleven cases
-cover native fixture usability/page counts, manual-gallery provenance, exact
-public converter parity, rapid option replacement, empty filters, document scope,
-import cancellation/replacement, inspector attribution, queued PDF scroll races
-and native/Vision parser-to-export parity. Pass 7 adds eight reading-integration
-cases covering public API parity, filters, rapid policy changes, margin inclusion
-order, joined/skipped source navigation, replacement races, artificial section
-ownership and independence from generic export options. These tests are written
-but Apple execution is pending. Each preview owns its source access
-lease independently of a replaced import. Existing manual CI
-build workflows remain unchanged and are not dispatched automatically.
+Use **Product → Test** in Xcode for the chosen macOS or iOS scheme. The test suite covers:
 
-Before considering the demo validated, run it on macOS and iPhone/iPad and check
-import/cancel/reparse, listening toggles and filters, chapter/outline selection,
-reading copy/export, all contributing page buttons,
-PDF/page-text synchronization, options, exact copy/export and HTML preview. This
-Linux editing environment cannot compile, run or visually inspect Apple UI; those
-checks remain pending release validation. See [the pass-6 review](../docs/SEMANTIC_REVIEW.md)
-for findings, execution status and opt-in measurements.
+- Native fixture usability, page counts, and manual-gallery provenance
+- Exact public converter parity, rapid option replacement, empty filters, and document scope
+- Import cancellation/replacement, source access lease isolation, inspector attribution, queued PDF scroll races, and native/Vision parser-to-export parity
+- Listening output parity, decision filters, rapid policy changes, margin inclusion order, joined/skipped source navigation, artificial-section ownership, and independence from generic export options
+
+For manual QA on macOS and iPhone/iPad, verify import/cancel/reparse, listening toggles and filters, chapter/outline selection, reading copy/export, contributing page buttons, PDF/page-text synchronization, export options, copy/export byte parity, and HTML preview. See [docs/TESTING.md](../docs/TESTING.md) for package tests, diagnostics, and opt-in benchmarks.
 
 ## Demo Release
 
-The existing manual Demo Release workflow supports platform `macOS`, `iOS` or
-`both` and configuration `Debug`, `Release` or `both`. Selected artifacts are
-published in one `mycli-build-*` prerelease. macOS uses an unsigned universal
-`.app.zip`; iOS uses an unsigned `.xcarchive.zip` for local mycli signing/export.
-
-### Contextual paragraph regression sample
-
-Choose **Short & Uncertain Paragraphs** with Layout Auto or Always. The first page
-has a heading and a two-line introduction; it should display one flowing paragraph
-using compatible body spacing measured on page two. The second page has body prose
-between unclassified comments and a separate one-line paragraph. Prose should render
-normally even when Inspect shows an unresolved outer boundary. Compare Source and
-Export to check that canonical wraps remain in page text and supported wraps collapse
-in prose. This is an original fixture; it does not reproduce the user's PDF geometry.
+The manual Demo Release workflow supports platform `macOS`, `iOS` or `both` and configuration `Debug`, `Release` or `both`. Selected artifacts are published in one `mycli-build-*` prerelease: macOS uses an unsigned universal `.app.zip`; iOS uses an unsigned `.xcarchive.zip` for local signing/export.

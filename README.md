@@ -216,24 +216,9 @@ Parsed output models are immutable and Sendable. Generated page, TOC, chapter, a
 
 `PdfChapter.htmlPreview` remains an escaped, immutable convenience representation derived during chapter construction. Canonical selected text and page provenance remain the source of truth.
 
-### Listening output contracts and evidence (issue #12, passes 1–7)
+### Listening output
 
-`PdfReadingResult` and related typed values define logical reading blocks and
-inspectable omission decisions, independently of semantic type and app-owned
-TTS chunking. Pass 6 exposes `book.readingResult(policy:)` and its cancellation-aware
-`readingResultAsync` counterpart. Pass 1 establishes the contract and regression baseline. Pass 2 preserves uniquely aligned line
-evidence after local mismatches and exposes `page.semanticDiagnostics` for
-alignment, geometry, and pagination rejection reasons. Uncertain regions stay
-readable and block speculative joins. Pass 3 shares pagination/running-matter
-decisions between cleanup and retained semantics, including sequence-backed
-recovery of sparse, inset, and dash-decorated folios. With line evidence, rejected
-candidates are no longer deleted by a separate text-position fallback.
-Pass 4 reviews every provisional element against those frozen decisions,
-splits exactly mapped mixed blocks, and reports accepted or rejected corrections.
-Pass 5 adds internal body-flow assembly across confirmed margins with exact source
-attribution and real chapter barriers. Canonical text and generic export filtering
-keep their existing behavior. The listening policy skips confirmed margins and typed
-footnotes, retains uncertain content, and supports explicit inclusion choices. See [the listening contract and acceptance cases](docs/LISTENING_OUTPUT.md).
+`PdfReadingResult` exposes logical spoken reading blocks and inspectable omission decisions independently of app-owned TTS chunking. Use `PdfParserConfiguration.listening` (which uses `.minimal` cleanup so margins remain inspectable) together with `book.readingResult(policy:)` or `book.readingResultAsync(policy:)`:
 
 ```swift
 let book = try await PdfParser(configuration: .listening).parseAsync(at: url)
@@ -243,45 +228,17 @@ let skipped = reading.omissions   // Inspect evidence, reasons, and source spans
 let text = reading.toPlainText()
 ```
 
-Use `PdfReadingPolicy.includeAll` or customize optional content without reparsing.
-Including a margin prevents joins across it; filtering arbitrary content never
-creates a new join. The listening parser preset retains margins for inspection;
-text already removed by legacy cleanup cannot appear in `omissions`.
+The default listening policy skips confirmed pagination, repeated running matter, and typed footnotes while retaining uncertain content and allowing body paragraphs to continue across confirmed omitted margins. Adjust inclusion choices (`PdfReadingPolicy.includeAll` or per-category toggles/overrides) without reparsing the PDF: including a margin prevents joins across it, and excluding arbitrary content never creates a new join. Text already removed by legacy cleanup cannot appear in `omissions`.
 
-The shared macOS/iOS demo now uses this API in Read, with included/skipped/uncertain
-inspection, listening options, source navigation, and reading text copy/export.
-Choose **Paragraphs & Page Numbers** to inspect body flow across retained margins.
-See [the demo guide](Demo/README.md) and [consumer adoption examples](docs/LISTENING_OUTPUT.md).
+See [the listening output guide](docs/LISTENING_OUTPUT.md) for contracts, running-matter corroboration, reconciliation, and app adoption examples, and [Demo/README.md](Demo/README.md) for the interactive Read inspection view.
 
-### Typed semantic output (issue #9, passes 1–6)
+### Typed semantic output and conversion
 
-Swift apps can access `page.elements`, `chapter.elements`,
-`chapter.semanticContent`, and `book.semanticDocument` directly. The new value
-models are immutable, `Codable` and `Sendable`, and support typed content,
-continuation/new-paragraph/unresolved boundary decisions, and UTF-16 source spans.
+Swift apps can inspect structured elements directly via `page.elements`, `chapter.elements`, `chapter.semanticContent`, and `book.semanticDocument`. All semantic models are immutable, `Codable`, and `Sendable`, carrying typed content, boundary/continuation decisions, and UTF-16 cleaned-page source spans.
 
-**Pass 2 adds same-page semantic paragraph recovery.** Compatible physical lines
-are joined using local spacing, margins and typography within an accepted reading
-lane. Layout block separators and inline emphasis alone do not split prose. Real
-paragraph spacing or repeated first-line indentation can establish a boundary;
-conflicting boundaries remain `unresolved` while supported prose keeps its paragraph
-type and normalized wraps. Short passages can reuse independently measured body
-spacing from compatible same-page lanes or immediately adjacent pages.
-Clear typography can identify a heading at level 1. Unsupported regions and
-missing/mismatched geometry fall back to `preservedContent`.
-
-**Pass 3 adds supported page and column continuity.** Full outgoing prose and a
-compatible incoming margin can form one logical paragraph across adjacent pages.
-Column joins additionally require a validated direct reading-order transition.
-Real chapters, learned paragraph indents, missing pages and unsupported content
-remain barriers. Join offsets/reasons and all contributing source spans are kept.
-
-Use chapter/document elements for logical paragraphs: `page.elements` describes
-page-local content. Synthetic sections assign a continued paragraph to its starting
-section, even across pages 25→26. Existing 25-page navigation ranges remain intact;
-semantic source indexes may extend beyond them. `.never` and manually
-created pages retain the conservative whole-page projection. Manually created
-legacy chapters preserve their text without fabricated page-level attribution.
+- Use chapter or document elements for complete logical paragraphs (including supported same-page wrap collapsing and cross-page/column continuity); `page.elements` is page-local.
+- In fallback 25-page navigation sections, a continued paragraph belongs once to its starting section; use `sourcePageIndexes` and spans for exact attribution.
+- `.never` layout mode and manually created legacy chapters retain conservative whole-page or supplied-text projections without fabricating spans.
 
 ```swift
 let document = book.semanticDocument
@@ -295,9 +252,7 @@ let saved = try JSONEncoder().encode(document)
 let restored = try JSONDecoder().decode(PdfSemanticDocument.self, from: saved)
 ```
 
-**Pass 4 adds shared text, Markdown and HTML conversion.** Defaults include all
-retained elements, omit generated chapter titles and return unstyled HTML fragments.
-Filters never change the model or merge separate paragraphs.
+Shared `toPlainText(options:)`, `toMarkdown(options:)`, and `toHTML(options:)` conversions are available on `PdfBook`, `PdfChapter`, `PdfSemanticDocument`, and `PdfSemanticChapter`. Defaults include all elements, omit generated chapter titles, and return unstyled HTML fragments; filters are presentation-only and never mutate models or merge separate paragraphs.
 
 ```swift
 let body = book.toPlainText(options: .init(elementFilter: .only([.paragraph])))
@@ -310,19 +265,7 @@ let html = chapter.toHTML(options: .init(
 ))
 ```
 
-These methods also exist on `PdfSemanticChapter` and `PdfSemanticDocument`.
-Parser-produced `chapter.plainText` now uses semantic text with all elements and
-no generated title; `htmlPreview` uses complete styled HTML with duplicate titles
-suppressed. Manual chapter initializers retain their supplied strings. Canonical
-page text, `allPlainText(separator:)`, chapter IDs/navigation and legacy TTS algorithms
-retain their contracts. Existing chapter-based consumers receive the corrected text.
-Pass 5 adds the rich shared demo. Pass 6 adds review fixes and evaluation/resource
-harnesses; Apple runtime/UI validation and measurements remain pending. See
-[the final review](docs/SEMANTIC_REVIEW.md) for precise status and limitations.
-Compare `page.elements` separately when assessing
-semantic differences: page equality/hash retain the canonical text/provenance
-contract. See [the semantic API contract](docs/SEMANTIC_OUTPUT.md) for mapping,
-limitations, persistence and pass boundaries.
+Parser-produced `chapter.plainText` uses semantic plain text (all elements, no generated title), and `chapter.htmlPreview` uses full-document styled HTML with duplicate titles suppressed. Canonical `page.text`, `allPlainText(separator:)`, `page` equality/hashing, chapter navigation, and legacy TTS chunking retain their contracts. See [the semantic output guide](docs/SEMANTIC_OUTPUT.md) for full rules, mapping tables, and persistence details.
 
 ## Chapters and navigation
 
@@ -445,6 +388,13 @@ swift test
 
 Unit tests generate deterministic small PDFs at runtime. The layout suite includes a large positioned fixture matrix plus adversarial geometry and quality/performance gates. The shared demo bundles `Demo/sample.pdf` for manual checks. CI remains manually triggered: Fast CI runs package tests and builds both macOS and iOS Simulator demos; Full CI runs the macOS 15 Intel, macOS 15 Apple Silicon, and macOS 26 Apple Silicon matrix and additionally builds the iOS Simulator demo on the macOS 26 runner. The package supports macOS 15+ and iOS 26+.
 
-Layout diagnostics remain internal on purpose. Future problematic PDFs should be investigated through `PdfLayoutDiagnostics` snapshots rather than adding one-off production logging or widening the public API.
+Layout diagnostics remain internal on purpose. Investigate problematic PDFs through `PdfLayoutDiagnostics` snapshots rather than adding production logging or widening the public API.
 
-The original hardening plan is retained in `PLAN.md` for historical design context. `PHASE_STATUS.md` records the completed package-hardening work. `LAYOUT_ANALYZER_PLAN.md` records the geometry-first layout design, and `IMPLEMENTATION_STATUS.md` tracks its phase-by-phase implementation.
+## Documentation
+
+- [Architecture & pipeline overview](docs/ARCHITECTURE.md)
+- [Listening output contract & app adoption](docs/LISTENING_OUTPUT.md)
+- [Semantic output & conversion guide](docs/SEMANTIC_OUTPUT.md)
+- [Testing, fixtures, diagnostics & benchmarks](docs/TESTING.md)
+- [Shared macOS/iOS demo guide](Demo/README.md)
+- [Changelog](CHANGELOG.md)
